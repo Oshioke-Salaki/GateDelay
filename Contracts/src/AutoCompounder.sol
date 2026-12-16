@@ -172,7 +172,7 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
      * @param positionId Identifier of the relevant position.
      * @return netAmount Amount in the relevant token units.
      * @dev Access: No caller-specific access restriction is imposed.
-     * @dev Reverts: `MarketNotRegistered` if `!pos.isActive || pos.positionId == 0` is true.
+     * @dev Reverts: `MarketNotRegistered` if `!pos.isActive || positionId == 0` is true.
      *     `NoEligiblePositions` if `pendingYield < pos.minYieldThreshold` is true.
      */
     function performCompound(uint256 positionId) external nonReentrant returns (uint256 netAmount) {

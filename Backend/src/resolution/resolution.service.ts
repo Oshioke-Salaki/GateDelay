@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException, ConflictException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'module';
 import type { MarketResolution, ResolutionConfirmation, ResolutionDispute, ResolutionReport } from './resolution.entity';
 import { RequestResolutionDto, ConfirmResolutionDto, DisputeResolutionDto, ReviewDisputeDto } from './dto/resolution.dto';
@@ -104,7 +104,7 @@ export class ResolutionService implements OnModuleInit {
     const previous = await this.records.findOne({ marketId }).sort({ attempt: -1 }).lean().exec();
     if (previous?.active) throw new ConflictException('Market already has an active resolution');
     try {
-      const record = await this.records.create({ id: uuidv4(), marketId, attempt: (previous?.attempt ?? 0) + 1,
+      const record = await this.records.create({ id: randomUUID(), marketId, attempt: (previous?.attempt ?? 0) + 1,
         active: true, revision: 0, requestedBy: userId, outcome: dto.outcome, status: 'requested',
         evidence: dto.evidence, requestedAt: new Date(), confirmations: [], disputes: [] });
       return record.toObject();
@@ -123,7 +123,7 @@ export class ResolutionService implements OnModuleInit {
     const r = await this.getResolutionById(id);
     if (!['requested', 'pending'].includes(r.status)) throw new BadRequestException('Resolution cannot be confirmed in its current state');
     const verified = await this.evidence.verify(r, dto);
-    const confirmation: ResolutionConfirmation = { id: uuidv4(), resolutionId: id, marketId: r.marketId,
+    const confirmation: ResolutionConfirmation = { id: randomUUID(), resolutionId: id, marketId: r.marketId,
       attempt: r.attempt, outcome: r.outcome, confirmedBy: userId, confirmedAt: new Date(), ...verified };
     await this.transition(r, { ...r, status: 'confirmed', txHash: verified.txHash,
       confirmedAt: confirmation.confirmedAt, confirmations: [...r.confirmations, confirmation] });
@@ -150,7 +150,7 @@ export class ResolutionService implements OnModuleInit {
   async raiseDispute(userId: string, id: string, dto: DisputeResolutionDto): Promise<ResolutionDispute> {
     const r = await this.getResolutionById(id);
     if (r.status !== 'requested' && r.status !== 'confirmed') throw new BadRequestException('Resolution cannot be disputed in its current state');
-    const dispute: ResolutionDispute = { id: uuidv4(), resolutionId: id, marketId: r.marketId,
+    const dispute: ResolutionDispute = { id: randomUUID(), resolutionId: id, marketId: r.marketId,
       attempt: r.attempt, priorStatus: r.status, disputedBy: userId, reason: dto.reason, status: 'open', raisedAt: new Date() };
     await this.transition(r, { ...r, status: 'disputed', disputes: [...r.disputes, dispute] });
     return dispute;

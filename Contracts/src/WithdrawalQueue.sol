@@ -438,8 +438,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         return count;
     }
 
-    /// @notice Read the next request id for `token` without removing it.
-    /// @param token Token contract address used by the operation.
+    /// @notice Count all pending requests across supported tokens.
     /// @return Value produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function queueLength() external view returns (uint256) {
@@ -464,8 +463,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         revert QueueEmpty();
     }
 
-    /// @notice Aggregate unsettled liability for `token` (PENDING + QUARANTINED).
-    /// @param token Token contract address used by the operation.
+    /// @notice Return all pending request ids in queue order.
     /// @return Value produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function pendingIds() external view returns (uint256[] memory) {
