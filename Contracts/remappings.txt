@@ -1,5 +1,6 @@
 # Source root: Contracts/src (Foundry src = "src")
 @openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/
+@openzeppelin/contracts-upgradeable/=lib/openzeppelin-contracts-upgradeable/contracts/
 openzeppelin-contracts/=lib/openzeppelin-contracts/
 forge-std/=lib/forge-std/src/
 @prb/math/=lib/prb-math/

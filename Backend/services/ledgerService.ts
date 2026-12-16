@@ -1,4 +1,13 @@
-import type { Pool, PoolClient } from "pg";
+/** The database operations required by the ledger (compatible with pg PoolClient). */
+export interface LedgerClient {
+  query(text: string, values?: unknown[]): Promise<{ rowCount: number | null }>;
+  release(): void;
+}
+
+/** The pool is supplied by the application; the ledger does not create a driver. */
+export interface LedgerPool {
+  connect(): Promise<LedgerClient>;
+}
 
 export interface CreditParams {
   idempotencyKey: string;
@@ -13,16 +22,16 @@ export interface CreditResult {
 }
 
 export class LedgerService {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: LedgerPool) {}
 
   /**
    * Idempotently credit a user's balance. Safe to call repeatedly with the same key.
    * Pass `client` to run inside a caller-owned transaction.
    */
-  async creditDeposit(params: CreditParams, client?: PoolClient): Promise<CreditResult> {
+  async creditDeposit(params: CreditParams, client?: LedgerClient): Promise<CreditResult> {
     if (!params.idempotencyKey) throw new Error("idempotencyKey is required");
 
-    const run = async (c: PoolClient): Promise<CreditResult> => {
+    const run = async (c: LedgerClient): Promise<CreditResult> => {
       const inserted = await c.query(
         `INSERT INTO ledger_entries
            (idempotency_key, user_id, asset, amount, type, reference_id)

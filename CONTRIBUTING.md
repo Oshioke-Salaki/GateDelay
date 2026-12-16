@@ -127,6 +127,23 @@ be used as a local pre-commit check without installing a Git hook manager.
 
 ## 3. Smart contracts (Foundry)
 
+Initialize the tracked submodules from the repository root before building.
+The wrapper also requires OpenZeppelin's upgradeable contracts at **v5.6.1**,
+matching the regular OpenZeppelin **v5.6.1** dependency. The upgradeable repository
+is not a tracked submodule, so it must be installed separately:
+
+```bash
+git submodule update --init --recursive
+cd Contracts
+forge install --no-git OpenZeppelin/openzeppelin-contracts-upgradeable@v5.6.1
+cd ..
+```
+
+Both Foundry profiles map `@openzeppelin/contracts-upgradeable/` to
+`Contracts/lib/openzeppelin-contracts-upgradeable/contracts/` (relative to the
+repository root). The root Foundry CI jobs explicitly check out the same release
+at that location before compilation; a recursive checkout alone does not install it.
+
 All Forge commands run from **`Contracts/`**:
 
 ```bash

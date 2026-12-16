@@ -12,10 +12,8 @@ channel = "stable"
 forge   = "1.1.0"            # pinned Forge version; bump deliberately
 
 [profile.default]
-# WrapperContract requires openzeppelin-contracts-upgradeable (not vendored)
+# Dependencies are provisioned before compilation; keep remaining legacy skips scoped.
 skip           = [
-  "src/WrapperContract.sol",
-  "test/WrapperContract.t.sol",
   "src/CrossChainHandler.sol",
   "src/AutoCompounder.sol",
   "src/RandomSelection.sol",
