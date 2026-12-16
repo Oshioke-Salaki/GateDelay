@@ -155,8 +155,7 @@ describe('MarketResolverService cache refresh', () => {
     exec: () => Promise<T>;
   };
   const query = <T>(resolve: () => Promise<T>) => {
-    let chain: Query<T>;
-    chain = {
+    const chain: Query<T> = {
       lean: () => chain,
       sort: () => chain,
       exec: resolve,

@@ -32,8 +32,7 @@ describe('LiquidityService', () => {
     exec: () => Promise<T>;
   };
   const makeQuery = <T>(resolve: () => Promise<T>) => {
-    let chain: MarketQuery<T>;
-    chain = {
+    const chain: MarketQuery<T> = {
       lean: () => chain,
       sort: () => chain,
       exec: resolve,

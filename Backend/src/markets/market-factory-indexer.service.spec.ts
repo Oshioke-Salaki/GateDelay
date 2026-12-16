@@ -16,12 +16,12 @@ describe('MarketFactoryIndexerService', () => {
 
   it('replays an uncheckpointed range after interrupted event processing', async () => {
     const checkpointRecords = new Map<string, Record<string, unknown>>();
+    type CheckpointQuery<T> = {
+      lean: () => CheckpointQuery<T>;
+      exec: () => Promise<T>;
+    };
     const checkpointQuery = <T>(resolve: () => Promise<T>) => {
-      let chain: {
-        lean: () => typeof chain;
-        exec: () => Promise<T>;
-      };
-      chain = {
+      const chain: CheckpointQuery<T> = {
         lean: () => chain,
         exec: resolve,
       };
