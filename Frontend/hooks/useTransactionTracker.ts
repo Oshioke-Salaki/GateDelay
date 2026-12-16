@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { useAccount } from "wagmi";
+import { useAccount, usePublicClient } from "wagmi";
 import { estimateGasCost } from "@/lib/txUtils";
 
 export interface TrackedTransaction {
@@ -126,6 +126,7 @@ export function useGasEstimate(
   request: Record<string, unknown> | null | undefined,
   gasPreference?: string
 ): GasEstimateResult {
+  const client = usePublicClient();
   const [gasCost, setGasCost] = useState<bigint | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -144,7 +145,7 @@ export function useGasEstimate(
   }, [request]);
 
   useEffect(() => {
-    if (!requestKey) {
+    if (!requestKey || !client) {
       setGasCost(null);
       setError(null);
       setIsLoading(false);
@@ -158,10 +159,11 @@ export function useGasEstimate(
     const parsedRequest = JSON.parse(requestKey) as Record<string, unknown>;
 
     Promise.resolve()
-      .then(() => estimateGasCost(parsedRequest, gasPreference))
+      .then(() => estimateGasCost(client.transport, parsedRequest, gasPreference === "fast" ? "fast" : gasPreference === "slow" || gasPreference === "low" ? "low" : "standard"))
       .then((cost) => {
         if (cancelled) return;
-        setGasCost(cost ?? null);
+        if (cost.error) throw new Error(cost.error);
+        setGasCost(cost.gasCostWei);
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -176,7 +178,7 @@ export function useGasEstimate(
     return () => {
       cancelled = true;
     };
-  }, [requestKey, gasPreference, refreshKey]);
+  }, [requestKey, gasPreference, refreshKey, client]);
 
   const refresh = useCallback(() => {
     setRefreshKey((k) => k + 1);

@@ -1,6 +1,6 @@
 import { resolveApiBase } from './apiBase';
 
-export type MarketStatus = 'open' | 'closed' | 'resolved' | 'pending' | string;
+export type MarketStatus = 'open' | 'closed' | 'resolved' | 'disputed';
 
 export interface Market {
   id: string;
@@ -36,6 +36,7 @@ export interface Market {
   createdAt: string;
   resolvedAt: string | null;
   outcome: string | null;
+  recentTrades?: Array<{ side: string; amount: number; price: number; time: string }>;
   deadline?: string;
   metadata?: {
     title: string;
@@ -170,6 +171,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 }
 
+function normalizeMarketStatus(value: unknown): MarketStatus {
+  const status = String(value ?? "").toLowerCase();
+  if (status === "active" || status === "open") return "open";
+  if (status === "resolved" || status === "disputed") return status;
+  return "closed";
+}
+
 function normalizeMarket(raw: any): Market {
   const lifecycle = raw?.lifecycle ?? {};
   const metadata = raw?.metadata ?? {};
@@ -185,7 +193,8 @@ function normalizeMarket(raw: any): Market {
     title: String(raw?.title ?? metadata.title ?? raw?.question ?? raw?.name ?? ''),
     description: String(raw?.description ?? metadata.description ?? ''),
     category: String(raw?.category ?? metadata.categoryId ?? ''),
-    status: String(raw?.status ?? lifecycle.status ?? ''),
+    status: normalizeMarketStatus(raw?.status ?? lifecycle.status),
+    recentTrades: Array.isArray(raw?.recentTrades) ? raw.recentTrades : undefined,
     yesPrice: Number(raw?.yesPrice ?? raw?.yes_price ?? 0),
     noPrice: Number(raw?.noPrice ?? raw?.no_price ?? 0),
     volume: Number(raw?.tradingVolume ?? raw?.volume ?? 0),

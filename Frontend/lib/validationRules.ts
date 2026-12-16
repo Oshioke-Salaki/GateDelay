@@ -188,3 +188,13 @@ export function getSlippageWarning(
   }
   return null;
 }
+
+/** Validate a collateral address before requesting a wallet transaction. */
+export function validateCollateralAddress(value: string): true | string {
+  try {
+    const checksummed = toChecksumAddress(value);
+    if (checksummed === "0x0000000000000000000000000000000000000000") return "Collateral cannot be the zero address";
+    if (value !== value.toLowerCase() && value !== value.toUpperCase() && checksummed !== value) return "Address checksum mismatch";
+    return true;
+  } catch (error) { return error instanceof Error ? error.message : "Invalid collateral address"; }
+}

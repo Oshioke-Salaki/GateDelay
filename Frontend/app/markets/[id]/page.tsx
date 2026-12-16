@@ -1,4 +1,5 @@
 "use client";
+import { fetchMarketById, MarketNotFoundError, type Market } from "@/lib/marketApi";
 import { useState, Suspense, useEffect, useRef } from "react";
 import { StatsSkeleton, ChartSkeleton } from "../../components/ui/Skeleton";
 import StatusIndicator from "../../components/market/StatusIndicator";
@@ -97,7 +98,7 @@ export default function MarketDetailPage({ params }: { params: { id: string } })
       })
       .catch((err: any) => {
         if (cancelled) return;
-        if (err?.status === 404 || err?.response?.status === 404) {
+        if (err instanceof MarketNotFoundError || err?.status === 404 || err?.response?.status === 404) {
           setNotFound(true);
         } else {
           setLoadError(err?.message || "Failed to load market.");
@@ -119,6 +120,7 @@ export default function MarketDetailPage({ params }: { params: { id: string } })
 
   useEffect(() => {
     if (
+      !market ||
       !isSuccess ||
       !receipt ||
       !txHash ||
@@ -131,7 +133,7 @@ export default function MarketDetailPage({ params }: { params: { id: string } })
       action: "BUY",
       account: address,
       chainId,
-      marketId: BigInt(market.id || "1"),
+      marketId: BigInt(market.id),
       receipt,
       signMessage: (message) => signMessageAsync({ message }),
     }).catch((error: unknown) => {
@@ -140,7 +142,7 @@ export default function MarketDetailPage({ params }: { params: { id: string } })
         error instanceof Error ? error.message : "The confirmed trade could not be added to your portfolio.",
       );
     });
-  }, [address, chainId, isSuccess, market.id, receipt, signMessageAsync, toastError, txHash]);
+  }, [address, chainId, isSuccess, market?.id, receipt, signMessageAsync, toastError, txHash]);
 
   // Monitor transaction states
   useEffect(() => {
@@ -276,8 +278,8 @@ export default function MarketDetailPage({ params }: { params: { id: string } })
           <div className="flex items-center gap-2 mb-1">
             <StatusIndicator
               status={market.status}
-              resolvedAt={market.resolvedAt}
-              outcome={market.outcome}
+              resolvedAt={market.resolvedAt ?? undefined}
+              outcome={market.outcome === "YES" || market.outcome === "NO" ? market.outcome : undefined}
               variant="full"
             />
             <span className="text-xs" style={{ color: "var(--muted)" }}>Market #{market.id}</span>

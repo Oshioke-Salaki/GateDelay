@@ -51,7 +51,7 @@ export default function FavoritesPage() {
     fetchMarketsByIds(favorites)
       .then((result) => {
         if (cancelled) return;
-        setMarkets(result.markets);
+        setMarkets(result.found);
         setMissing(result.missing);
       })
       .catch((err) => {

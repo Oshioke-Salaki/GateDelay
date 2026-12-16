@@ -57,9 +57,12 @@ contract CompoundIntervalTest is Test {
         assertEq(daily, 2);
         assertEq(weekly, 3);
 
-        assertEq(compoundInterval.intervals(1).intervalSeconds, 3600);
-        assertEq(compoundInterval.intervals(2).intervalSeconds, 86400);
-        assertEq(compoundInterval.intervals(3).intervalSeconds, 604800);
+        (, , uint256 hourlySeconds, , ) = compoundInterval.intervals(1);
+        (, , uint256 dailySeconds, , ) = compoundInterval.intervals(2);
+        (, , uint256 weeklySeconds, , ) = compoundInterval.intervals(3);
+        assertEq(hourlySeconds, 3600);
+        assertEq(dailySeconds, 86400);
+        assertEq(weeklySeconds, 604800);
     }
 
     function test_UpdateInterval() public {
@@ -88,7 +91,8 @@ contract CompoundIntervalTest is Test {
         vm.stopPrank();
 
         assertEq(compoundInterval.getNextCompoundTime(intervalId, alice), block.timestamp + 3600);
-        assertEq(compoundInterval.positions(intervalId, alice).totalCompounds, 0);
+        (, , , , uint256 totalCompounds, ) = compoundInterval.positions(intervalId, alice);
+        assertEq(totalCompounds, 0);
     }
 
     function test_CustomSchedule() public {
@@ -153,7 +157,8 @@ contract CompoundIntervalTest is Test {
         uint256 netAmount = compoundInterval.executeCompound(intervalId, alice, 10e18, 1e18);
 
         assertEq(netAmount, 9e18);
-        assertEq(compoundInterval.positions(intervalId, alice).totalCompounds, 1);
+        (, , , , uint256 totalCompounds, ) = compoundInterval.positions(intervalId, alice);
+        assertEq(totalCompounds, 1);
     }
 
     // ── History Tracking Tests ───────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import {
   CacheKeys,
   planCacheRefresh,
 } from './cache-refresh.policy';
-import { MarketResolverService } from '../markets/market-resolver.service';
+import { MarketResolverService, type Market } from '../markets/market-resolver.service';
 import type { MarketDataService } from '../market-data/market-data.service';
 import type { MarketDocument } from '../markets/schemas/market.schema';
 import type { Model } from 'mongoose';
@@ -135,13 +135,18 @@ describe('CacheRefreshService', () => {
 });
 
 describe('MarketResolverService cache refresh', () => {
-  const market = {
+  const market: Market = {
     id: 'm1',
     title: 'Flight delay over 2 hours',
     deadline: new Date('2030-01-01T00:00:00.000Z'),
     totalYesStake: 1n,
     totalNoStake: 1n,
     status: 'active' as const,
+    resolutionCriteria: {
+      type: 'flight_departure_delay', flightIata: 'AA123',
+      scheduledDeparture: '2020-01-01T00:00:00.000Z',
+      delayThresholdMinutes: 120, delayedOutcome: 'YES',
+    },
   };
 
   let refresh: jest.Mock;
@@ -210,7 +215,10 @@ describe('MarketResolverService cache refresh', () => {
     resolver = new MarketResolverService(marketModel, {
       refresh,
     } as unknown as CacheRefreshService, {
-      getFlightResolutionEvidence: jest.fn(),
+      getFlightResolutionEvidence: jest.fn().mockResolvedValue({ data: [{
+        flight: { iata: 'AA123', status: 'landed' },
+        departure: { scheduled: '2020-01-01T00:00:00.000Z', actual: '2020-01-01T03:00:00.000Z' },
+      }] }),
     } as unknown as MarketDataService);
   });
 

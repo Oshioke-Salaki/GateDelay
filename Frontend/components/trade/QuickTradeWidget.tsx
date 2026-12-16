@@ -1,17 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import {
-  useAccount,
-  useSignMessage,
-  useWriteContract,
-  useWaitForTransactionReceipt,
-} from "wagmi";
+import { useAccount } from "wagmi";
 import { useToast } from "../../hooks/useToast";
 import { useSettings } from "../../hooks/useSettings";
 import { ErrorBoundary } from "../../app/components/ui/ErrorBoundary";
 import { isParticleConnectKitConfigured } from "../../lib/walletDetection";
-import { useCollateralBalance } from "../../lib/txUtils";
+import { useCanonicalTrading } from "@/hooks/useCanonicalTrading";
+import { searchMarkets } from "@/lib/marketApi";
+import { useQuery } from "@tanstack/react-query";
 import { truncateTxHash, explorerTxUrl } from "../../lib/txUtils";
 import { 
   Zap, 
@@ -28,24 +25,8 @@ import {
   Settings
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useTrackTransaction } from "../../hooks/useTransactionTracker";
-import { getMarketMakerAddress, recordPositionExecution } from "../../lib/portfolioApi";
 
 // ─── Contract Configuration ──────────────────────────────────────────────────
-
-const MARKET_MAKER_ABI = [
-  {
-    name: "buy",
-    type: "function",
-    stateMutability: "nonpayable",
-    inputs: [
-      { name: "marketId", type: "uint256" },
-      { name: "outcome", type: "uint256" },
-      { name: "shares", type: "uint256" },
-    ],
-    outputs: [],
-  },
-] as const;
 
 // ─── Market Definitions & Cache ──────────────────────────────────────────────
 
@@ -91,19 +72,6 @@ const saveRecentMarket = (market: QuickTradeMarket) => {
 
 const WAD = 10n ** 18n;
 
-/** Parse a human decimal string (e.g. "50.25") into a WAD bigint exactly. */
-const parseDecimalToWad = (value: string): bigint | null => {
-  const trimmed = value.trim();
-  if (!/^\d*(\.\d*)?$/.test(trimmed) || trimmed === "" || trimmed === ".") return null;
-  const [whole, fraction = ""] = trimmed.split(".");
-  const paddedFraction = (fraction + "0".repeat(18)).slice(0, 18);
-  try {
-    return BigInt(whole || "0") * WAD + BigInt(paddedFraction || "0");
-  } catch {
-    return null;
-  }
-};
-
 /** Format a WAD bigint as a decimal string with the given precision. */
 const formatWad = (value: bigint, decimals = 2): string => {
   const negative = value < 0n;
@@ -113,15 +81,6 @@ const formatWad = (value: bigint, decimals = 2): string => {
   const result = decimals > 0 ? `${whole}.${fraction}` : `${whole}`;
   return negative ? `-${result}` : result;
 };
-
-const toMarketMetadata = (meta: MarketMetadata): QuickTradeMarket => ({
-  id: meta.id,
-  title: meta.title,
-  yesPrice: meta.yesPrice,
-  noPrice: meta.noPrice,
-  volume: meta.volume,
-  status: meta.status,
-});
 
 // ─── Coordinated Store (State Synchronization) ───────────────────────────────
 
@@ -178,459 +137,98 @@ function useQuickTradeState() {
 // ─── Main Component ──────────────────────────────────────────────────────────
 
 function QuickTradeWidgetInner() {
-  const { address, chainId, isConnected } = useAccount();
-  const { signMessageAsync } = useSignMessage();
+  const { isConnected } = useAccount();
   const toast = useToast();
   const { settings } = useSettings();
   const globalState = useQuickTradeState();
-
-  // Connected wallet collateral balance (refetched on account/chain changes)
-  const {
-    balance: collateralBalance,
-    isLoading: isBalanceLoading,
-    isError: isBalanceError,
-    refetch: refetchBalance,
-  } = useCollateralBalance(address, chain?.id);
-
-  // Local state
   const [recentMarkets, setRecentMarkets] = useState<QuickTradeMarket[]>([]);
   const [verifiedMarkets, setVerifiedMarkets] = useState<QuickTradeMarket[]>([]);
   const [selectedMarket, setSelectedMarket] = useState<QuickTradeMarket | null>(null);
-  const [amount, setAmount] = useState<string>("50");
+  const [amount, setAmount] = useState("50");
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [oneClickMode, setOneClickMode] = useState(true);
   const [customSide, setCustomSide] = useState<"YES" | "NO">("YES");
   const [marketsLoading, setMarketsLoading] = useState(true);
-  const [executionEnabled, setExecutionEnabled] = useState(false);
-  const [configError, setConfigError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const executionLock = useRef(false);
+  const trading = useCanonicalTrading(selectedMarket?.id);
+  const collateralBalance = trading.availableBalance;
+  const isBalanceLoading = trading.balance.isLoading || trading.context.isLoading;
+  const isBalanceError = trading.balance.isError || trading.context.isError;
+  const configError = catalogError ?? trading.context.error?.message ?? null;
 
-  const isExecutingHere = useRef(false);
-  const syncedTransaction = useRef<string | null>(null);
-
-  // Wagmi hooks
-  const { writeContract, data: txHash, isPending: isSigning, error: signError, reset: resetWrite } = useWriteContract();
-  useTrackTransaction(txHash, "Quick trade");
-  const { data: receipt, isLoading: isConfirming, isSuccess, error: confirmError } =
-    useWaitForTransactionReceipt({ hash: txHash, confirmations: 12 });
-
-  // Approval transaction hooks
-  const {
-    writeContract: writeApproval,
-    data: approvalTxHash,
-    isPending: isApprovalSigning,
-    error: approvalSignError,
-    reset: resetApprovalWrite,
-  } = useWriteContract();
-  useTrackTransaction(approvalTxHash, "Collateral approval");
-  const {
-    isLoading: isApprovalConfirming,
-    isSuccess: isApprovalSuccess,
-    error: approvalConfirmError,
-  } = useWaitForTransactionReceipt({ hash: approvalTxHash });
-
-  // Collateral token decimals
-  const { data: collateralDecimals } = useReadContract({
-    address: COLLATERAL_TOKEN_ADDRESS,
-    abi: ERC20_ABI,
-    functionName: "decimals",
-    query: { enabled: Boolean(address) },
-  });
-
-  const tokenDecimals = collateralDecimals ?? 18;
-
-  // Current allowance for the MarketMaker
-  const {
-    data: allowance,
-    refetch: refetchAllowance,
-  } = useReadContract({
-    address: COLLATERAL_TOKEN_ADDRESS,
-    abi: ERC20_ABI,
-    functionName: "allowance",
-    args: address ? [address, MARKET_MAKER_ADDRESS] : undefined,
-    query: { enabled: Boolean(address) },
-  });
-
-  // Initialize cached recent assets
   useEffect(() => {
     let cancelled = false;
-
-    const load = async () => {
-      setMarketsLoading(true);
-
-      const hasVerifiedDeployment = isVerifiedAddress(MARKET_MAKER_ADDRESS);
-      const verifiedIds = getVerifiedMarketIds();
-
-      if (!hasVerifiedDeployment || !verifiedIds || verifiedIds.length === 0) {
-        if (cancelled) return;
-        setExecutionEnabled(false);
-        setConfigError(
-          !hasVerifiedDeployment
-            ? "MarketMaker deployment address is not configured. Trading is disabled."
-            : "No verified markets are available. Trading is disabled."
-        );
-        setVerifiedMarkets([]);
-        setSelectedMarket(null);
-        setMarketsLoading(false);
-        return;
-      }
-
-      try {
-        const metadata = await fetchMarketMetadata(verifiedIds);
-        if (cancelled) return;
-
-        const markets = metadata.map(toMarketMetadata);
-        setVerifiedMarkets(markets);
-        setExecutionEnabled(markets.length > 0);
-        setConfigError(
-          markets.length === 0 ? "No verified markets are available. Trading is disabled." : null
-        );
-
-        if (markets.length > 0) {
-          const cached = getRecentMarkets().filter((m) =>
-            markets.some((vm) => vm.id === m.id)
-          );
-          setRecentMarkets(cached);
-          setSelectedMarket(cached[0] ?? markets[0]);
-        } else {
-          setRecentMarkets([]);
-          setSelectedMarket(null);
-        }
-      } catch (e) {
-        if (cancelled) return;
-        console.error("Failed to load verified markets", e);
-        setExecutionEnabled(false);
-        setConfigError("Failed to load verified markets. Trading is disabled.");
-        setVerifiedMarkets([]);
-        setSelectedMarket(null);
-      } finally {
-        if (!cancelled) setMarketsLoading(false);
-      }
-    };
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
+    searchMarkets({ status: "open", pageSize: 100 }).then(result => {
+      if (cancelled) return;
+      const markets: QuickTradeMarket[] = result.markets.filter(m => m.status === "open").map(m => ({
+        id: m.id, title: m.title, yesPrice: m.yesPrice, noPrice: m.noPrice, volume: m.volume, status: "open",
+      }));
+      setVerifiedMarkets(markets);
+      const cachedIds = new Set(getRecentMarkets().map(m => m.id));
+      const recent = markets.filter(m => cachedIds.has(m.id));
+      setRecentMarkets(recent);
+      setSelectedMarket(recent[0] ?? markets[0] ?? null);
+      if (!markets.length) setCatalogError("No open markets are available.");
+    }).catch((error: unknown) => {
+      if (!cancelled) setCatalogError(error instanceof Error ? error.message : "Markets unavailable");
+    }).finally(() => { if (!cancelled) setMarketsLoading(false); });
+    return () => { cancelled = true; };
   }, []);
 
-  const describeError = useCallback((err: any, step: "approval" | "trade") => {
-    const rawMsg = err?.message || "";
-    if (rawMsg.includes("User rejected") || rawMsg.includes("UserRejectedRequestError") || rawMsg.includes("rejected the request")) {
-      return step === "approval"
-        ? "Collateral approval was cancelled in wallet."
-        : "Transaction was cancelled in wallet.";
-    }
-    if (rawMsg.includes("insufficient funds")) {
-      return "Insufficient balance for transaction & gas.";
-    }
-    if (rawMsg.includes("reverted") || rawMsg.includes("execution reverted")) {
-      return step === "approval"
-        ? "Collateral approval reverted."
-        : "Slippage tolerance exceeded or market contract reverted.";
-    }
-    return err?.message || "Transaction failed.";
-  }, []);
-
-  const submitBuy = useCallback((side: "YES" | "NO", tradeAmount: number, market: QuickTradeMarket) => {
-    const price = side === "YES" ? market.yesPrice : market.noPrice;
-    const calculatedShares = tradeAmount / price;
-    const sharesBigInt = BigInt(Math.floor(calculatedShares * 1e18));
-
-    quickTradeStore.setState({
-      status: "submitting",
-      phase: "trading",
-      activeMarketId: market.id,
-      activeSide: side,
-      activeAmount: tradeAmount,
-      error: null,
-      errorMessage: "",
-      txHash: undefined,
-    });
-
-    try {
-      writeContract({
-        address: MARKET_MAKER_ADDRESS,
-        abi: MARKET_MAKER_ABI,
-        functionName: "buy",
-        args: [BigInt(market.id), BigInt(side === "YES" ? 0 : 1), sharesBigInt],
-      });
-    } catch (err: any) {
-      quickTradeStore.setState({
-        status: "error",
-        error: err,
-        errorMessage: err.message || "Failed to trigger wallet.",
-      });
-      toast.error("Wallet Trigger Failed", err.message || "Could not write to contract.");
-      isExecutingHere.current = false;
-    }
-  }, [writeContract, toast]);
-
-  // Synchronize approval hook events to the global store
-  useEffect(() => {
-    if (!isExecutingHere.current) return;
-    if (globalState.phase !== "approving") return;
-
-    if (isApprovalSigning) {
-      quickTradeStore.setState({ status: "submitting" });
-    } else if (approvalTxHash && globalState.status === "submitting") {
-      quickTradeStore.setState({ status: "confirming", approvalTxHash });
-    } else if (isApprovalSuccess) {
-      quickTradeStore.setState({ status: "confirming", approvalConfirmed: true });
-      toast.success(
-        "Approval Confirmed",
-        `Collateral approval confirmed (${truncateTxHash(approvalTxHash)}). Submitting trade...`
-      );
-      refetchAllowance().then(() => {
-        const pending = pendingTradeRef.current;
-        if (pending) {
-          submitBuy(pending.side, pending.tradeAmount, pending.market);
-        }
-      });
-    } else if (approvalSignError || approvalConfirmError) {
-      const err = approvalSignError || approvalConfirmError;
-      const errorMsg = describeError(err, "approval");
-      quickTradeStore.setState({
-        status: "error",
-        error: err,
-        errorMessage: errorMsg,
-      });
-      toast.error("Approval Failed", errorMsg);
-      isExecutingHere.current = false;
-      pendingTradeRef.current = null;
-    }
-  }, [
-    isApprovalSigning,
-    approvalTxHash,
-    isApprovalSuccess,
-    approvalSignError,
-    approvalConfirmError,
-    globalState.phase,
-    globalState.status,
-    refetchAllowance,
-    submitBuy,
-    describeError,
-    toast,
-  ]);
-
-  // Synchronize trade hook events to the global store
-  useEffect(() => {
-    if (!isExecutingHere.current) return;
-    if (globalState.phase === "approving") return;
-
-    if (isSigning) {
-      quickTradeStore.setState({ status: "submitting" });
-    } else if (txHash && globalState.status === "submitting") {
-      quickTradeStore.setState({ status: "confirming", txHash });
-    } else if (isSuccess && receipt && txHash && address && chainId) {
-      if (syncedTransaction.current === txHash) return;
-      syncedTransaction.current = txHash;
-      void recordPositionExecution({
-        action: "BUY",
-        account: address,
-        chainId,
-        marketId: BigInt(selectedMarket.id),
-        receipt,
-        signMessage: (message) => signMessageAsync({ message }),
-      }).then(() => {
-        quickTradeStore.setState({ status: "success" });
-        toast.success("Quick Trade Executed", `Successfully bought $${globalState.activeAmount} of ${globalState.activeSide} shares!`);
-      }).catch((error: unknown) => {
-        const errorMessage = error instanceof Error
-          ? error.message
-          : "The confirmed trade could not be added to your portfolio.";
-        quickTradeStore.setState({
-          status: "error",
-          error: error instanceof Error ? error : null,
-          errorMessage,
-        });
-        toast.error("Portfolio Update Failed", errorMessage);
-      }).finally(() => {
-        isExecutingHere.current = false;
-      });
-    } else if (signError || confirmError) {
-      const err = signError || confirmError;
-      const errorMsg = describeError(err, "trade");
-      quickTradeStore.setState({
-        status: "error",
-        error: err,
-        errorMessage: errorMsg,
-      });
-      toast.error("Quick Trade Failed", errorMsg);
-      isExecutingHere.current = false;
-      pendingTradeRef.current = null;
-    }
-  }, [address, chainId, isSigning, txHash, isSuccess, receipt, signError, confirmError, globalState.status, globalState.activeAmount, globalState.activeSide, selectedMarket.id, signMessageAsync, toast]);
-
-  // Execute Order handler
-  const handleExecuteTrade = useCallback((side: "YES" | "NO", tradeAmount: number) => {
-    if (!executionEnabled || !isVerifiedAddress(MARKET_MAKER_ADDRESS)) {
-      toast.error("Trading Disabled", configError ?? "Verified market configuration is unavailable.");
-      return;
-    }
-
-    if (!selectedMarket) {
-      toast.error("No Market Selected", "Please select a verified market first.");
-      return;
-    }
-
-    if (!isConnected) {
-      toast.error("Wallet Not Connected", "Please connect your wallet first.");
-      return;
-    }
-
-    if (!Number.isFinite(tradeAmount) || tradeAmount <= 0) {
-      toast.error("Invalid Amount", "Please input an amount greater than 0.");
-      return;
-    }
-
-    if (isBalanceLoading) {
-      toast.error("Balance Loading", "Fetching your collateral balance. Please try again in a moment.");
-      return;
-    }
-
-    if (isBalanceError || collateralBalance === undefined) {
-      toast.error("Balance Unavailable", "Could not read your collateral balance. Please retry.");
-      return;
-    }
-
-    if (tradeAmount > collateralBalance) {
-      toast.error(
-        "Insufficient Balance",
-        `Your order size exceeds your available balance (${collateralBalance.toLocaleString(undefined, { maximumFractionDigits: 2 })} USDC).`
-      );
-      return;
-    }
-
-    // Parse the spend amount exactly as a decimal (WAD) — no floating point.
-    const spendWad = parseDecimalToWad(String(tradeAmount));
-    if (spendWad === null || spendWad <= 0n) {
-      toast.error("Invalid Amount", "Please input a valid amount.");
-      return;
-    }
-
-    // Size-aware quote: shares depend on the spend amount, not just spot price.
-    const quote = quoteBuyShares({
-      marketId: selectedMarket.id,
-      outcome: side,
-      spendWad,
-      yesPrice: selectedMarket.yesPrice,
-      noPrice: selectedMarket.noPrice,
-    });
-
-    if (!quote || quote.sharesWad <= 0n) {
-      toast.error("Quote Unavailable", "Could not obtain a valid quote for this order size.");
-      return;
-    }
-
-    // Save selected market to recent list
-    saveRecentMarket(selectedMarket);
-    setRecentMarkets(getRecentMarkets());
-
-    // Flag this instance as the execution manager
-    isExecutingHere.current = true;
-    resetWrite();
-    resetApprovalWrite();
-    pendingTradeRef.current = { side, tradeAmount, market: selectedMarket };
-
-    const requiredAmount = BigInt(Math.floor(tradeAmount * 10 ** tokenDecimals));
-
-    // Check current allowance before trading
-    let currentAllowance = allowance;
-    try {
-      const refreshed = await refetchAllowance();
-      if (refreshed?.data !== undefined) {
-        currentAllowance = refreshed.data;
-      }
-    } catch (err) {
-      // Fall back to the last known allowance value
-    }
-
-    if (currentAllowance !== undefined && currentAllowance >= requiredAmount) {
-      submitBuy(side, tradeAmount, selectedMarket);
-      return;
-    }
-
-    // Allowance insufficient: request approval first
-    quickTradeStore.setState({
-      status: "submitting",
-      phase: "approving",
-      approvalTxHash: undefined,
-      approvalConfirmed: false,
-      activeMarketId: selectedMarket.id,
-      activeSide: side,
-      activeAmount: tradeAmount,
-      error: null,
-      errorMessage: "",
-      txHash: undefined,
-    });
-
-    try {
-      writeContract({
-        address: getMarketMakerAddress(chainId ?? 0),
-        abi: MARKET_MAKER_ABI,
-        functionName: "buy",
-        args: [BigInt(selectedMarket.id), BigInt(side === "YES" ? 0 : 1), quote.sharesWad],
-      });
-    } catch (err: any) {
-      const errorMsg = describeError(err, "approval");
-      quickTradeStore.setState({
-        status: "error",
-        error: err,
-        errorMessage: errorMsg,
-      });
-      toast.error("Approval Failed", errorMsg);
-      isExecutingHere.current = false;
-      pendingTradeRef.current = null;
-    }
-  }, [isConnected, address, chainId, selectedMarket, writeContract, resetWrite, toast]);
-
-  const handlePresetClick = (side: "YES" | "NO", presetAmount: number) => {
-    if (oneClickMode) {
-      handleExecuteTrade(side, presetAmount);
-    } else {
-      setAmount(presetAmount.toString());
-      setCustomSide(side);
-    }
-  };
-
-  const handleDismiss = () => {
-    quickTradeStore.setState({ status: "idle", phase: undefined, approvalTxHash: undefined, approvalConfirmed: false });
-    resetWrite();
-    resetApprovalWrite();
-    isExecutingHere.current = false;
-    pendingTradeRef.current = null;
-  };
-
-  const parsedAmount = parseFloat(amount) || 0;
-  const price = selectedMarket
-    ? customSide === "YES"
-      ? selectedMarket.yesPrice
-      : selectedMarket.noPrice
-    : 0;
-
-  // Estimated shares use the same exact, size-aware quote path as execution.
-  const spendWad = parseDecimalToWad(amount);
-  const previewQuote =
-    selectedMarket && spendWad !== null && spendWad > 0n
-      ? quoteBuyShares({
-          marketId: selectedMarket.id,
-          outcome: customSide,
-          spendWad,
-          yesPrice: selectedMarket.yesPrice,
-          noPrice: selectedMarket.noPrice,
-        })
-      : null;
-  const estShares = previewQuote ? formatWad(previewQuote.sharesWad, 2) : "0.00";
-
-  // Filter dropdown markets (verified markets only)
-  const filteredMarkets = verifiedMarkets.filter((m) =>
-    m.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
-
-  const isActiveExecution = globalState.status !== "idle";
+  const parsedAmount = Number(amount) || 0;
+  const price = selectedMarket ? (customSide === "YES" ? selectedMarket.yesPrice : selectedMarket.noPrice) : 0;
+  const preview = useQuery({
+    queryKey: ["quick-trade-preview", selectedMarket?.id, customSide, amount, trading.context.data?.chainId],
+    enabled: !!trading.context.data && parsedAmount > 0,
+    queryFn: () => trading.quoteBudget(customSide === "YES" ? 0n : 1n, trading.parseAmount(amount)),
+    retry: false,
+  });
+  const estShares = preview.data !== undefined ? formatWad(preview.data, 2) : "—";
+  const canTrade = !!trading.context.data && !!selectedMarket && !marketsLoading;
   const isBusy = globalState.status === "submitting" || globalState.status === "confirming";
-  const canTrade = executionEnabled && !!selectedMarket && !marketsLoading;
+  const isActiveExecution = globalState.status !== "idle";
+  const filteredMarkets = verifiedMarkets.filter(m => m.title.toLowerCase().includes(searchQuery.toLowerCase()));
+
+  const handleExecuteTrade = useCallback(async (side: "YES" | "NO", tradeAmount: number) => {
+    if (executionLock.current) return;
+    if (!isConnected || !canTrade || !selectedMarket) {
+      toast.error("Trading unavailable", configError ?? "Connect your wallet to the market network"); return;
+    }
+    if (!Number.isFinite(tradeAmount) || tradeAmount <= 0 || collateralBalance === undefined || isBalanceError || isBalanceLoading || tradeAmount > collateralBalance) {
+      toast.error("Invalid amount", "Enter an amount within your available collateral balance"); return;
+    }
+    if (settings.trading.confirmTransactions && !confirm("Buy " + side + " shares with " + tradeAmount + " collateral tokens?")) return;
+    executionLock.current = true;
+    quickTradeStore.setState({ status: "submitting", activeMarketId: selectedMarket.id, activeSide: side, activeAmount: tradeAmount, error: null, errorMessage: "" });
+    try {
+      const outcome = side === "YES" ? 0n : 1n;
+      const budget = trading.parseAmount(String(tradeAmount));
+      const shares = await trading.quoteBudget(outcome, budget);
+      const hash = await trading.execute("buy", outcome, shares, settings.trading.defaultSlippage, budget);
+      saveRecentMarket(selectedMarket); setRecentMarkets(getRecentMarkets());
+      quickTradeStore.setState({ status: "success", txHash: hash });
+      toast.success("Quick Trade Executed", "The trade was confirmed on-chain.");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : "Trade failed";
+      quickTradeStore.setState({ status: "error", errorMessage: message });
+      toast.error("Quick Trade Failed", message);
+    } finally { executionLock.current = false; }
+  }, [isConnected, canTrade, selectedMarket, configError, collateralBalance, isBalanceError, isBalanceLoading, settings.trading.confirmTransactions, settings.trading.defaultSlippage, trading, toast]);
+  useEffect(() => {
+    if (trading.phase === "idle") return;
+    quickTradeStore.setState({ status: trading.phase === "confirming" ? "confirming" : "submitting",
+      phase: trading.phase === "approving" ? "approving" : "trading" });
+  }, [trading.phase]);
+  const handlePresetClick = (side: "YES" | "NO", value: number) => {
+    if (oneClickMode) void handleExecuteTrade(side, value);
+    else { setAmount(String(value)); setCustomSide(side); }
+  };
+  const handleDismiss = () => {
+    if (executionLock.current) return;
+    quickTradeStore.setState({ status: "idle", phase: undefined, approvalTxHash: undefined, approvalConfirmed: false });
+  };
 
   return (
     <div 
@@ -681,8 +279,8 @@ function QuickTradeWidgetInner() {
           Select Asset / Market
         </label>
         <button
-          onClick={() => !isBusy && canTrade && setIsDropdownOpen(!isDropdownOpen)}
-          disabled={isBusy || !canTrade}
+          onClick={() => !isBusy && verifiedMarkets.length > 0 && setIsDropdownOpen(!isDropdownOpen)}
+          disabled={isBusy || marketsLoading || verifiedMarkets.length === 0}
           className="w-full flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition-all border outline-none hover:bg-black/5 dark:hover:bg-white/5 disabled:opacity-50"
           style={{
             background: "var(--background)",
@@ -909,16 +507,6 @@ function QuickTradeWidgetInner() {
           <div className="space-y-1.5">
             <span className="text-[9px] font-bold text-green-500 uppercase block tracking-wider">Buy YES</span>
             {[10, 50, 100].map((amt) => {
-              const presetQuote =
-                selectedMarket && canTrade
-                  ? quoteBuyShares({
-                      marketId: selectedMarket.id,
-                      outcome: "YES",
-                      spendWad: BigInt(amt) * WAD,
-                      yesPrice: selectedMarket.yesPrice,
-                      noPrice: selectedMarket.noPrice,
-                    })
-                  : null;
               return (
                 <button
                   key={`yes-${amt}`}
@@ -928,7 +516,7 @@ function QuickTradeWidgetInner() {
                 >
                   <span>${amt}</span>
                   <span className="text-[9px] opacity-75 font-normal">
-                    {presetQuote ? `${formatWad(presetQuote.sharesWad, 0)} sh` : "—"}
+                    Quote on selection
                   </span>
                 </button>
               );
@@ -939,16 +527,6 @@ function QuickTradeWidgetInner() {
           <div className="space-y-1.5">
             <span className="text-[9px] font-bold text-red-500 uppercase block tracking-wider">Buy NO</span>
             {[10, 50, 100].map((amt) => {
-              const presetQuote =
-                selectedMarket && canTrade
-                  ? quoteBuyShares({
-                      marketId: selectedMarket.id,
-                      outcome: "NO",
-                      spendWad: BigInt(amt) * WAD,
-                      yesPrice: selectedMarket.yesPrice,
-                      noPrice: selectedMarket.noPrice,
-                    })
-                  : null;
               return (
                 <button
                   key={`no-${amt}`}
@@ -958,7 +536,7 @@ function QuickTradeWidgetInner() {
                 >
                   <span>${amt}</span>
                   <span className="text-[9px] opacity-75 font-normal">
-                    {presetQuote ? `${formatWad(presetQuote.sharesWad, 0)} sh` : "—"}
+                    Quote on selection
                   </span>
                 </button>
               );

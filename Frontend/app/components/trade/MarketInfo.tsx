@@ -12,11 +12,12 @@ interface MarketInfoProps {
 export default function MarketInfo({ market }: MarketInfoProps) {
     const { price, isConnected } = useSinglePriceUpdate(market.id);
 
-    const currentPrice = price?.currentPrice || market.currentPrice;
-    const priceChange = price?.changePercent || market.priceChange24h;
-    const volume = price?.volume || market.volume24h;
+    const currentPrice = price?.currentPrice ?? market.currentPrice;
+    const priceChange = price?.changePercent ?? market.priceChange24h;
+    const volume = price?.volume ?? market.volume24h;
 
-    const formatCurrency = (value: number) => {
+    const formatCurrency = (value: number | undefined) => {
+        if (value === undefined || !Number.isFinite(value)) return "—";
         return new Intl.NumberFormat("en-US", {
             style: "currency",
             currency: "USD",
@@ -71,11 +72,11 @@ export default function MarketInfo({ market }: MarketInfoProps) {
                 <div>
                     <p className="text-xs text-gray-500 mb-1">24h Change</p>
                     <p
-                        className={`text-xl font-bold ${priceChange >= 0 ? "text-green-600" : "text-red-600"
+                        className={`text-xl font-bold ${priceChange !== undefined && priceChange >= 0 ? "text-green-600" : "text-red-600"
                             }`}
                     >
                         {priceChange >= 0 ? "+" : ""}
-                        {priceChange.toFixed(2)}%
+                        {priceChange === undefined ? "—" : priceChange.toFixed(2) + "%"}
                     </p>
                 </div>
 
@@ -111,7 +112,7 @@ export default function MarketInfo({ market }: MarketInfoProps) {
                 <div className="flex items-center justify-between text-sm">
                     <span className="text-gray-600">Market Expiry:</span>
                     <span className="font-semibold text-gray-900">
-                        {new Date(market.expiryDate).toLocaleString()}
+                        {market.expiryDate ? new Date(market.expiryDate).toLocaleString() : "—"}
                     </span>
                 </div>
             </div>

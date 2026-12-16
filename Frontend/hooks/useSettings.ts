@@ -140,12 +140,12 @@ export function useSetting<K extends keyof UserSettings>(key: K) {
  */
 export function useVenueCapabilities(): VenueCapabilities {
     const [capabilities, setCapabilities] = useState<VenueCapabilities>(() =>
-        settingsService.getVenueCapabilities?.() ?? DEFAULT_VENUE_CAPABILITIES
+        DEFAULT_VENUE_CAPABILITIES
     );
 
     useEffect(() => {
         const read = () =>
-            setCapabilities(settingsService.getVenueCapabilities?.() ?? DEFAULT_VENUE_CAPABILITIES);
+            setCapabilities(DEFAULT_VENUE_CAPABILITIES);
 
         read();
         return settingsService.subscribe(() => read());
@@ -162,11 +162,11 @@ export function useVenueCapabilities(): VenueCapabilities {
  */
 export function useFeePolicy(): FeePolicy {
     const [feePolicy, setFeePolicy] = useState<FeePolicy>(() =>
-        settingsService.getFeePolicy?.() ?? DEFAULT_FEE_POLICY
+        DEFAULT_FEE_POLICY
     );
 
     useEffect(() => {
-        const read = () => setFeePolicy(settingsService.getFeePolicy?.() ?? DEFAULT_FEE_POLICY);
+        const read = () => setFeePolicy(DEFAULT_FEE_POLICY);
 
         read();
         return settingsService.subscribe(() => read());

@@ -1,3 +1,4 @@
+import { MarketDataService } from '../market-data/market-data.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
@@ -82,6 +83,7 @@ describe('LiquidityService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        { provide: MarketDataService, useValue: { getFlightResolutionEvidence: jest.fn() } },
         LiquidityService,
         MarketResolverService,
         CacheService,

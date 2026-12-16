@@ -56,17 +56,15 @@ contract DeployCircuitBreaker is Script {
     }
 
     function _writeArtifact(CircuitBreaker cb, address admin) internal {
-        string memory json = string.concat(
-            '{"contractName":"CircuitBreaker"',
-            ',"address":"',              vm.toString(address(cb)), '"',
-            ',"admin":"',                vm.toString(admin),       '"',
-            ',"chainId":',               vm.toString(block.chainid),
-            ',"failureThreshold":',      vm.toString(cb.failureThreshold()),
-            ',"failureRateThreshold":', vm.toString(cb.failureRateThreshold()),
-            ',"recoveryTimeout":',       vm.toString(cb.recoveryTimeout()),
-            ',"healthCheckWindow":',     vm.toString(cb.healthCheckWindow()),
-            '}'
-        );
+        string memory json = '{"contractName":"CircuitBreaker"';
+        json = string.concat(json, ',"address":"',              vm.toString(address(cb)), '"');
+        json = string.concat(json, ',"admin":"',                vm.toString(admin),       '"');
+        json = string.concat(json, ',"chainId":',               vm.toString(block.chainid));
+        json = string.concat(json, ',"failureThreshold":',      vm.toString(cb.failureThreshold()));
+        json = string.concat(json, ',"failureRateThreshold":', vm.toString(cb.failureRateThreshold()));
+        json = string.concat(json, ',"recoveryTimeout":',       vm.toString(cb.recoveryTimeout()));
+        json = string.concat(json, ',"healthCheckWindow":',     vm.toString(cb.healthCheckWindow()));
+        json = string.concat(json, '}');
         string memory path = string.concat(
             "deployments/",
             vm.toString(block.chainid),
@@ -197,21 +195,19 @@ contract DeployCircuitBreakerWithSetup is Script {
             ? "null"
             : string.concat('"', vm.toString(monitorAccount), '"');
 
-        string memory json = string.concat(
-            '{"contractName":"CircuitBreaker"',
-            ',"address":"',               vm.toString(address(circuitBreaker)), '"',
-            ',"admin":"',                 vm.toString(deployer),                '"',
-            ',"chainId":',                vm.toString(block.chainid),
-            ',"breakerAccount":',         breakerJson,
-            ',"monitorAccount":',         monitorJson,
-            ',"deployerKeepsBreaker":',   revokeDeployerBreaker ? "false" : "true",
-            ',"deployerKeepsMonitor":',   revokeDeployerMonitor ? "false" : "true",
-            ',"failureThreshold":',       vm.toString(circuitBreaker.failureThreshold()),
-            ',"failureRateThreshold":',  vm.toString(circuitBreaker.failureRateThreshold()),
-            ',"recoveryTimeout":',        vm.toString(circuitBreaker.recoveryTimeout()),
-            ',"healthCheckWindow":',      vm.toString(circuitBreaker.healthCheckWindow()),
-            '}'
-        );
+        string memory json = '{"contractName":"CircuitBreaker"';
+        json = string.concat(json, ',"address":"',               vm.toString(address(circuitBreaker)), '"');
+        json = string.concat(json, ',"admin":"',                 vm.toString(deployer),                '"');
+        json = string.concat(json, ',"chainId":',                vm.toString(block.chainid));
+        json = string.concat(json, ',"breakerAccount":',         breakerJson);
+        json = string.concat(json, ',"monitorAccount":',         monitorJson);
+        json = string.concat(json, ',"deployerKeepsBreaker":',   revokeDeployerBreaker ? "false" : "true");
+        json = string.concat(json, ',"deployerKeepsMonitor":',   revokeDeployerMonitor ? "false" : "true");
+        json = string.concat(json, ',"failureThreshold":',       vm.toString(circuitBreaker.failureThreshold()));
+        json = string.concat(json, ',"failureRateThreshold":',  vm.toString(circuitBreaker.failureRateThreshold()));
+        json = string.concat(json, ',"recoveryTimeout":',        vm.toString(circuitBreaker.recoveryTimeout()));
+        json = string.concat(json, ',"healthCheckWindow":',      vm.toString(circuitBreaker.healthCheckWindow()));
+        json = string.concat(json, '}');
         string memory path = string.concat(
             "deployments/",
             vm.toString(block.chainid),

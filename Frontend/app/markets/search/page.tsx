@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import MarketSearch, { type Market, type SearchFilters } from "../../components/search/MarketSearch";
 import { MarketListSkeleton } from "../../components/ui/Skeleton";
-import { searchMarkets } from "../../lib/marketApi";
+import { searchMarkets } from "@/lib/marketApi";
 
 const PAGE_SIZE = 10;
 
