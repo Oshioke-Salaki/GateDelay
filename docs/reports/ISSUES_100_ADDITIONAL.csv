@@ -1,0 +1,701 @@
+title,body,labels
+"FRONTEND-051: Separate confirmed-trade success from portfolio-recording failure","Backlog item 126
+
+A confirmed on-chain trade is followed by recordPositionExecution, whose failure currently rejects the same operation. Preserve the successful transaction result when portfolio synchronization fails.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A recording outage shows the confirmed hash and a synchronization warning; retrying synchronization never sends another trade.","frontend"
+"FRONTEND-052: Stop trade continuation after the connected account changes","Backlog item 127
+
+Capture the submitting account and recheck wallet identity after asynchronous approval and signing steps. An account switch must invalidate the prepared execution.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: Switching accounts during approval prevents the old trade from being submitted with the new account.","frontend"
+"FRONTEND-053: Coordinate trade submission locks across panels and tabs","Backlog item 128
+
+The submission lock belongs to each hook instance. Introduce an account-and-chain operation coordinator shared by quick trade, the order panel, and other open tabs.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: Concurrent submissions of the same intent produce one wallet request, with a recoverable lock if a tab closes.","frontend"
+"FRONTEND-054: Refresh market eligibility immediately before execution","Backlog item 129
+
+Market status is checked when trading context loads. Revalidate lifecycle and deadline before requesting a transaction so cached open status does not authorize a closed market.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A market closed after page load disables submission and explains the changed status before wallet confirmation.","frontend"
+"FRONTEND-055: Resolve numeric catalog identifiers through deployment metadata","Backlog item 130
+
+Numeric catalog IDs are interpreted directly as canonical on-chain IDs. Make that mapping explicit instead of relying on identifier shape.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A numeric database ID that differs from the canonical ID resolves to the correct deployed market or fails clearly.","frontend"
+"FRONTEND-056: Requote trades after collateral approval completes","Backlog item 131
+
+An approval can remain pending while prices change. Fetch a fresh quote after approval and compare it with the original user-approved bound.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A price movement outside the approved bound stops execution and requires a new review without silently widening slippage.","frontend"
+"FRONTEND-057: Support collateral tokens that require resetting allowance to zero","Backlog item 132
+
+Add an allowance update strategy for tokens that reject changing a nonzero allowance directly to another nonzero value.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A reset-required token completes zero approval followed by the requested approval, with both receipts checked.","frontend"
+"FRONTEND-058: Cancel obsolete budget-to-share calculations","Backlog item 133
+
+Budget quoting performs multiple sequential RPC calls. Stop work when the amount, outcome, market, or network changes and discard obsolete results.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: Rapid input changes cannot replace the newest preview with an older quote, and obsolete loops stop making RPC calls.","frontend"
+"FRONTEND-059: Require a valid upper bound in the budget quote solver","Backlog item 134
+
+The expansion loop has a fixed iteration limit. Detect whether an unaffordable upper bound was actually found before applying binary search.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: An unbracketed search reports a bounded quote error rather than returning a misleading maximum share amount.","frontend"
+"FRONTEND-060: Keep trade balance formatting exact beyond JavaScript safe integers","Backlog item 135
+
+availableBalance converts formatted token units to Number. Preserve exact decimal strings for balances, maximum amounts, and affordability comparisons.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: Very large balances and fractional dust display accurately without rounding a maximum order above the real balance.","frontend"
+"FRONTEND-061: Validate outcome-share precision before encoding transactions","Backlog item 136
+
+Treat share precision separately from collateral precision and reject or explicitly round excess fractional digits before parseUnits is called.
+
+Code area: `Frontend/app/components/trade/OrderPanel.tsx`
+
+Acceptance criteria: Inputs exceeding share precision receive an inline validation message instead of throwing during submission.","frontend"
+"FRONTEND-062: Track speed-up and cancellation replacements in the trade flow","Backlog item 137
+
+Keep the canonical trade workflow aligned with wallet transaction replacements, including updated hashes and cancellations.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: A replacement hash is shown and recorded; a cancelled transaction does not remain in a confirming state.","frontend"
+"FRONTEND-063: Configure trade finality by chain","Backlog item 138
+
+Trade receipt waiting currently uses twelve confirmations. Load finality requirements from the supported-chain configuration and explain the confirmation target in the UI.
+
+Code area: `Frontend/hooks/useCanonicalTrading.ts`
+
+Acceptance criteria: Different configured chains use their own targets and unsupported finality settings prevent ambiguous confirmation handling.","frontend"
+"FRONTEND-064: Make maximum collateral amounts account for native gas requirements","Backlog item 139
+
+When selecting the maximum spend, evaluate collateral affordability separately from native gas funding and transaction approval costs.
+
+Code area: `Frontend/app/components/trade/OrderPanel.tsx`
+
+Acceptance criteria: A fully funded collateral balance with insufficient native gas cannot produce a misleading executable maximum order.","frontend"
+"FRONTEND-065: Add an allowance inspection and revocation view","Backlog item 140
+
+Let users inspect current allowances for known deployment spenders and revoke obsolete permissions through verified transactions.
+
+Code area: `Frontend/components/approval/ApprovalFlow.tsx`
+
+Acceptance criteria: The view identifies chain, token, spender, and amount, and refreshes allowance only after a successful revocation receipt.","frontend"
+"FRONTEND-066: Normalize and deduplicate historical outcome-price timestamps","Backlog item 141
+
+Define the timestamp unit and deduplication policy for history responses, including duplicate timestamps and out-of-order samples.
+
+Code area: `Frontend/hooks/usePriceHistory.ts`
+
+Acceptance criteria: Mixed or unsupported timestamp units are rejected and repeated timestamps follow a documented deterministic policy.","frontend"
+"FRONTEND-067: Bound historical chart payloads and downsample long ranges","Backlog item 142
+
+Avoid loading and rendering an unlimited history array for long-lived markets. Introduce range requests and a maximum chart point count.
+
+Code area: `Frontend/hooks/usePriceHistory.ts`
+
+Acceptance criteria: A large market history remains responsive while preserving range endpoints and meaningful price extrema.","frontend"
+"FRONTEND-068: Display the block provenance of executable trade quotes","Backlog item 143
+
+Extend quote presentation with the chain and block context used to calculate a preview so users can distinguish refreshed quotes from cached estimates.
+
+Code area: `Frontend/app/components/trade/OrderPanel.tsx`
+
+Acceptance criteria: Preview provenance updates with each successful quote and is cleared when its chain or market changes.","frontend"
+"FRONTEND-069: Apply the hide-balances preference across portfolio surfaces","Backlog item 144
+
+Audit portfolio tables, summaries, tooltips, and exported previews for consistent behavior when display.showBalances is disabled.
+
+Code area: `Frontend/components/portfolio/PositionsTable.tsx`
+
+Acceptance criteria: Hidden balances remain hidden in tooltips and responsive variants, while an explicit user action can reveal them temporarily.","frontend"
+"FRONTEND-070: Show market deadlines with an explicit time zone","Backlog item 145
+
+Present both local deadline formatting and an unambiguous UTC reference where users decide whether a market is still tradable.
+
+Code area: `Frontend/app/markets/[id]/page.tsx`
+
+Acceptance criteria: Changing browser time zone changes local formatting without changing the underlying deadline or countdown.","frontend"
+"FRONTEND-071: Preview daylight-saving conversions before market creation","Backlog item 146
+
+Show the selected local date, offset, and resulting UTC deadline before submission, including ambiguous or nonexistent daylight-saving times.
+
+Code area: `Frontend/components/market/CreateMarketForm.tsx`
+
+Acceptance criteria: DST boundary inputs either resolve through an explicit choice or show a validation error before metadata is uploaded.","frontend"
+"FRONTEND-072: Limit encrypted archive size before decoding and decryption","Backlog item 147
+
+Apply envelope, encoded-field, and decoded-payload size limits before allocating large buffers or starting password derivation.
+
+Code area: `Frontend/lib/walletEncryption.ts`
+
+Acceptance criteria: Oversized and expansion-heavy inputs fail with a clear error without freezing the page.","frontend"
+"FRONTEND-073: Move large archive encryption into a browser worker","Backlog item 148
+
+Run expensive serialization and encryption away from the main UI thread, with progress and cancellation for large transaction archives.
+
+Code area: `Frontend/components/wallet/ExportWallet.tsx`
+
+Acceptance criteria: The page stays interactive during a large export and cancellation removes worker state and temporary buffers.","frontend"
+"FRONTEND-074: Clear export passwords when the export flow finishes or closes","Backlog item 149
+
+Minimize the lifetime of password and confirmation fields after successful export, cancellation, account change, and component unmount.
+
+Code area: `Frontend/components/wallet/ExportWallet.tsx`
+
+Acceptance criteria: Reopening the flow requires fresh credentials and previous password values are not restored from component state.","frontend"
+"FRONTEND-075: Expose export-history persistence failures","Backlog item 150
+
+The history-saving path catches storage failures silently. Distinguish a successfully downloaded archive from a history record that could not be saved.
+
+Code area: `Frontend/components/wallet/ExportWallet.tsx`
+
+Acceptance criteria: Blocked or exhausted browser storage produces a nonblocking history warning without misreporting the download as failed.","frontend"
+"FRONTEND-076: Add a wallet-scoped preview for decrypted transaction archives","Backlog item 151
+
+Build an import preview for wallet-data archives that validates schema, wallet address, chain, date coverage, and record counts before merging history.
+
+Code area: `Frontend/lib/walletEncryption.ts`
+
+Acceptance criteria: An archive belonging to another account or chain cannot be silently merged into the active wallet history.","frontend"
+"FRONTEND-077: Redact wallet secrets from persisted frontend error reports","Backlog item 152
+
+Add structured redaction for provider errors, request bodies, authorization headers, and user-entered wallet material before local persistence.
+
+Code area: `Frontend/lib/errorReporting.ts`
+
+Acceptance criteria: Regression fixtures containing tokens, seed phrases, and private keys never appear in stored or exported reports.","frontend"
+"FRONTEND-078: Honor reduced-motion preferences in live financial widgets","Backlog item 153
+
+Connect display.animationsEnabled and the operating-system reduced-motion preference to price flashes, chart transitions, and animated counters.
+
+Code area: `Frontend/lib/settings.ts`
+
+Acceptance criteria: Motion can be disabled consistently without removing the underlying price or status information.","frontend"
+"FRONTEND-079: Build transaction explorer links from the transaction chain","Backlog item 154
+
+Construct explorer URLs from each transaction record rather than the currently selected wallet network.
+
+Code area: `Frontend/hooks/useTransactionTracker.ts`
+
+Acceptance criteria: Switching networks does not change the destination explorer for an existing transaction record.","frontend"
+"FRONTEND-080: Provide a tabular alternative to analytics charts","Backlog item 155
+
+Expose the displayed analytics series as an accessible data table using the same filters and units as the chart.
+
+Code area: `Frontend/app/analytics/page.tsx`
+
+Acceptance criteria: Keyboard and screen-reader users can inspect every displayed series without relying on color or pointer tooltips.","frontend"
+"FRONTEND-081: Keep wallet sessions usable when browser storage is blocked","Backlog item 156
+
+Guard session reads and writes against unavailable storage and provide an explicit memory-only session mode.
+
+Code area: `Frontend/hooks/useWalletSession.ts`
+
+Acceptance criteria: Storage access failures do not crash wallet-connected pages and the session still expires correctly in memory.","frontend"
+"FRONTEND-082: Synchronize wallet-session expiry across browser tabs","Backlog item 157
+
+Propagate session renewal and expiry between tabs, accounting for background timer throttling and resumed visibility.
+
+Code area: `Frontend/hooks/useWalletSession.ts`
+
+Acceptance criteria: A tab cannot continue displaying an expired session after another tab expires it, and renewal has one consistent expiry.","frontend"
+"FRONTEND-083: Offer account-scoped settings profiles","Backlog item 158
+
+Separate optional wallet-specific trading preferences from browser-wide presentation preferences and define migration from the existing storage key.
+
+Code area: `Frontend/lib/settings.ts`
+
+Acceptance criteria: Two connected wallets can retain different trading defaults without overwriting shared theme settings.","frontend"
+"FRONTEND-084: Restrict rendered metadata links to approved URI schemes","Backlog item 159
+
+Normalize external metadata links and reject executable or ambiguous URI schemes before rendering clickable destinations.
+
+Code area: `Frontend/components/market/MarketIPFSPanel.tsx`
+
+Acceptance criteria: HTTP, HTTPS, and explicitly supported IPFS links work; javascript and malformed links remain noninteractive text.","frontend"
+"FRONTEND-085: Implement earned-fee claims with verified settlement results","Backlog item 160
+
+The claim control has an unwired contract-call TODO. Connect it to the appropriate fee-claim contract and reconcile the resulting balances.
+
+Code area: `Frontend/components/portfolio/EarnedFees.tsx`
+
+Acceptance criteria: Claims require wallet authorization, show the confirmed transaction, and cannot report success after a reverted receipt.","frontend"
+"BACKEND-041: Persist registered users outside the authentication process","Backlog item 161
+
+Replace the users and usersByEmail maps with a durable repository, including normalized-email uniqueness and a migration strategy.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: A registered account remains usable after restart and concurrent registrations cannot create duplicate normalized emails.","backend"
+"BACKEND-042: Share authentication sessions across API replicas","Backlog item 162
+
+Store session records in shared persistence so login, refresh, listing, and revocation do not depend on the receiving process.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: A session created on replica A can be refreshed and revoked on replica B with consistent results.","backend"
+"BACKEND-043: Rotate refresh tokens with an atomic compare-and-set","Backlog item 163
+
+Protect refresh-token replacement against simultaneous requests using the same token across replicas.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: Exactly one concurrent refresh succeeds and replay handling cannot invalidate unrelated user sessions.","backend"
+"BACKEND-044: Persist the password-reset delivery outbox","Backlog item 164
+
+Move resetOutbox and password-reset delivery state into durable storage so a restart does not lose pending deliveries.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: Pending deliveries survive restart and completed deliveries are not resent when a worker resumes.","backend"
+"BACKEND-045: Consume password-reset tokens atomically","Backlog item 165
+
+Coordinate token validation, password replacement, and token consumption within one durable transaction or equivalent atomic operation.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: Two simultaneous reset attempts using the same token produce one password update and one consumed-token response.","backend"
+"BACKEND-046: Require explicit proof before linking Google and password accounts","Backlog item 166
+
+Define provider-subject storage and account-linking rules instead of treating an email match alone as permission to merge login methods.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: Linking requires ownership proof and provider identity changes cannot silently take over an existing password account.","backend"
+"BACKEND-047: Bound refresh-token replay history retention","Backlog item 167
+
+Define expiry and cleanup for used refresh-token identifiers so long-lived users do not accumulate an unbounded replay-history set.
+
+Code area: `Backend/src/auth/entities/user.entity.ts`
+
+Acceptance criteria: Expired identifiers are removed according to token validity, while still-valid replayed identifiers remain detectable.","backend"
+"BACKEND-048: Prevent overlapping password-reset outbox workers","Backlog item 168
+
+The timer invokes asynchronous outbox processing repeatedly. Claim delivery work with a lease so slow processing or multiple replicas cannot send it twice.
+
+Code area: `Backend/src/auth/auth.service.ts`
+
+Acceptance criteria: Overlapping processing runs deliver each outbox entry once and abandoned leases can be safely reclaimed.","backend"
+"BACKEND-049: Persist transaction receipts and their user indexes","Backlog item 169
+
+Replace receipt maps with durable records and a consistent user lookup index.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Confirmed and pending receipts remain available after restart, with no orphaned user-to-receipt references.","backend"
+"BACKEND-050: Enforce legal receipt status transitions","Backlog item 170
+
+Define explicit pending, confirmed, failed, and reorg transitions instead of allowing unconditional status replacement.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Repeated confirmations are idempotent and a terminal receipt cannot be overwritten by an unrelated failure update.","backend"
+"BACKEND-051: Calculate receipt confirmations from the canonical chain head","Backlog item 171
+
+getReceiptWithBlockchainData currently substitutes a fixed confirmation count. Derive the count from the receipt block and its chain, including orphaned blocks.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Confirmation counts increase with the correct chain and reset or become orphaned after a simulated reorganization.","backend"
+"BACKEND-052: Use exact integer arithmetic for receipt gas costs","Backlog item 172
+
+Replace Number multiplication of gasUsed and gasPrice with bigint or validated decimal-string arithmetic.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Large gas-price fixtures produce the exact wei fee and serialize without precision loss.","backend"
+"BACKEND-053: Generate actual PDF receipt documents","Backlog item 173
+
+The PDF export branch returns a placeholder string. Produce a valid PDF containing the same verified transaction fields as JSON exports.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: PDF downloads have a valid document signature, correct content type, and readable transaction details.","backend"
+"BACKEND-054: Issue revocable receipt-sharing capabilities","Backlog item 174
+
+Replace the base64 receipt-ID-and-time share token with random or authenticated capabilities backed by enforced expiry and revocation.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Expired, revoked, altered, and unauthorized share tokens cannot retrieve a receipt.","backend"
+"BACKEND-055: Escape spreadsheet-sensitive receipt CSV cells","Backlog item 175
+
+The CSV serializer wraps cells in quotes without escaping embedded quotes or defining formula handling. Apply a consistent safe export policy.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Quotes, commas, newlines, and leading spreadsheet formula characters round-trip safely in exported fixtures.","backend"
+"BACKEND-056: Bind every receipt read and export to the requesting owner","Backlog item 176
+
+Make ownership or a valid share capability an explicit requirement for receipt lookup, search, export, and sharing operations.
+
+Code area: `Backend/src/receipts/receipt.service.ts`
+
+Acceptance criteria: Knowing another user receipt ID is insufficient to read, export, or generate a share link for it.","backend"
+"BACKEND-057: Persist approval records and batch progress","Backlog item 177
+
+Move approvals and batches out of process-local maps, retaining pending transaction hashes and completed item state.
+
+Code area: `Backend/src/approval/approval.service.ts`
+
+Acceptance criteria: An interrupted approval batch resumes after restart without requesting already-confirmed approvals again.","backend"
+"BACKEND-058: Verify approval transaction calldata against the requested permission","Backlog item 178
+
+Bind approval confirmation to the expected owner, token, spender, chain, amount, and successful receipt rather than accepting an unrelated transaction hash.
+
+Code area: `Backend/src/approval/approval.service.ts`
+
+Acceptance criteria: A successful transaction approving a different spender or amount cannot confirm the requested approval record.","backend"
+"BACKEND-059: Select approval RPC providers by the approval chain","Backlog item 179
+
+Replace the single provider field with an explicit supported-chain provider registry and persist the chain on each approval.
+
+Code area: `Backend/src/approval/approval.service.ts`
+
+Acceptance criteria: The same transaction hash on another chain cannot satisfy an approval and unsupported chains fail before polling.","backend"
+"BACKEND-060: Use a durable notification delivery queue","Backlog item 180
+
+Replace the in-process notification queue with persisted delivery work and recover pending sends after process termination.
+
+Code area: `Backend/src/notifications/notification.service.ts`
+
+Acceptance criteria: Queued notifications survive restart and workers do not drop messages after accepting them from producers.","backend"
+"BACKEND-061: Deduplicate notifications by domain event and channel","Backlog item 181
+
+Assign stable event-based delivery keys so retries and repeated event ingestion do not create duplicate email or push sends.
+
+Code area: `Backend/src/notifications/notification.service.ts`
+
+Acceptance criteria: Reprocessing one trade or resolution event produces at most one intended delivery per user and channel.","backend"
+"BACKEND-062: Track notification provider acceptance separately from delivery","Backlog item 182
+
+Record provider message IDs and distinguish queued, accepted, delivered, bounced, and permanently failed outcomes where providers support them.
+
+Code area: `Backend/src/notifications/notification.service.ts`
+
+Acceptance criteria: An accepted provider request is not reported as confirmed delivery, and failure callbacks update the correct message.","backend"
+"BACKEND-063: Credit confirmed deposits before marking the balance updated","Backlog item 183
+
+updateUserBalance currently marks a deposit as updated without performing the wallet credit. Integrate the balance ledger with an atomic deposit reference.
+
+Code area: `Backend/src/deposit/deposit-monitor.service.ts`
+
+Acceptance criteria: A confirmed deposit increases spendable balance once, and a failed credit leaves balanceUpdated false for retry.","backend"
+"BACKEND-064: Create deposit notifications before marking them sent","Backlog item 184
+
+sendDepositNotification currently marks the notification as sent without handing work to the notification service. Persist the handoff and its delivery reference.
+
+Code area: `Backend/src/deposit/deposit-monitor.service.ts`
+
+Acceptance criteria: An unavailable notification service leaves recoverable work and repeated monitor runs do not create duplicate messages.","backend"
+"BACKEND-065: Reverse orphaned deposit credits through compensating ledger entries","Backlog item 185
+
+Define how credited deposits are reconciled if their source block is removed, including withdrawal restrictions while a discrepancy is unresolved.
+
+Code area: `Backend/src/deposit/deposit-monitor.service.ts`
+
+Acceptance criteria: A simulated deposit reorganization creates one auditable compensation and never silently edits historic ledger entries.","backend"
+"BACKEND-066: Report trades missing from one reconciliation source","Backlog item 186
+
+The reconciliation loop skips trades present in fewer than two sources. Treat a missing expected source as its own discrepancy type.
+
+Code area: `Backend/src/trade-reconciliation/trade-reconciliation.service.ts`
+
+Acceptance criteria: A trade present only in the indexer or only in the database appears in the discrepancy report with its missing source.","backend"
+"BACKEND-067: Persist reconciliation runs and resolution decisions","Backlog item 187
+
+Store source snapshots, discrepancy history, and operator decisions durably instead of relying on in-memory books.
+
+Code area: `Backend/src/trade-reconciliation/trade-reconciliation.service.ts`
+
+Acceptance criteria: A restart preserves open discrepancies and previously resolved decisions remain attributable to a specific run and operator.","backend"
+"BACKEND-068: Store block hashes with market-indexer checkpoints","Backlog item 188
+
+Add canonical block-hash verification and a rewind policy to numeric indexing checkpoints.
+
+Code area: `Backend/src/markets/market-factory-indexer.service.ts`
+
+Acceptance criteria: A chain reorganization rewinds affected events and projections without duplicating markets after replay.","backend"
+"BACKEND-069: Coordinate market-indexer workers with distributed leases","Backlog item 189
+
+The syncing flag only prevents overlap inside one process. Add per-chain-and-factory leases with fencing against stale workers.
+
+Code area: `Backend/src/markets/market-factory-indexer.service.ts`
+
+Acceptance criteria: Two replicas cannot advance the same checkpoint concurrently and an expired worker cannot overwrite newer progress.","backend"
+"BACKEND-070: Adapt event-log ranges to RPC provider limits","Backlog item 190
+
+Split oversized or timed-out log ranges, apply bounded backoff, and retain the last fully processed checkpoint.
+
+Code area: `Backend/src/markets/market-factory-indexer.service.ts`
+
+Acceptance criteria: A provider range-limit response results in smaller successful requests without missing or repeating committed events.","backend"
+"BACKEND-071: Index configured factories through chain-specific providers","Backlog item 191
+
+The indexer uses one provider and skips deployments on other chains. Route each configured deployment through its matching provider.
+
+Code area: `Backend/src/markets/market-factory-indexer.service.ts`
+
+Acceptance criteria: Two configured chains advance independently and a failure on one chain does not stall the other.","backend"
+"BACKEND-072: Expose AI result provenance and disable silent production simulations","Backlog item 192
+
+The service falls back to mock analysis without GROQ_API_KEY. Return explicit provenance and a production policy for unavailable analysis.
+
+Code area: `Backend/src/ai/ai.service.ts`
+
+Acceptance criteria: API consumers can distinguish provider-backed, cached, simulated, and unavailable results without treating simulations as live signals.","backend"
+"BACKEND-073: Bound raw webhook request bodies before expensive processing","Backlog item 193
+
+Set a defined raw-body size limit before parsing and signature work, with a consistent oversized-payload response.
+
+Code area: `Backend/src/webhooks/webhook-raw-body.middleware.ts`
+
+Acceptance criteria: Requests above the limit return a controlled error and do not reach webhook persistence or resolution handlers.","backend"
+"BACKEND-074: Limit IPFS upstream response size and fetch duration","Backlog item 194
+
+Apply timeouts, redirect limits, and streamed response-size limits to IPFS retrieval and gateway operations.
+
+Code area: `Backend/services/ipfsService.js`
+
+Acceptance criteria: A slow or oversized upstream response terminates predictably without buffering an unlimited payload.","backend"
+"BACKEND-075: Read market quote inputs at one block tag","Backlog item 195
+
+Use a shared block context for the contract reads that make up a quote and return that block reference with the response.
+
+Code area: `Backend/src/markets/market-maker-quote.service.ts`
+
+Acceptance criteria: A new block arriving between reads cannot produce a quote assembled from inconsistent market states.","backend"
+"CONTRACTS-036: Implement the documented withdrawal quarantine transition","Backlog item 196
+
+processNext documents quarantine on failed transfers but currently uses safeTransfer directly. Implement the failure transition so recoverQuarantined is reachable through normal processing.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: A failed token payment becomes quarantined, retains its liability and entitlement, and can later be recovered exactly once.","contracts"
+"CONTRACTS-037: Isolate withdrawal progress by collateral token","Backlog item 197
+
+The documented per-asset FIFO policy is backed by one queue and one head. Introduce token-specific processing so an unfunded asset cannot block a funded asset.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: An unpaid token-A request does not prevent token-B settlement, and FIFO order remains intact within each token.","contracts"
+"CONTRACTS-038: Bind withdrawal reservations to the source that created them","Backlog item 198
+
+Requests use the current entitlement source during cancellation and settlement. Store the reservation source per request or prevent unsafe source changes while requests remain.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: Changing the configured vault cannot release or consume an old reservation in the wrong entitlement contract.","contracts"
+"CONTRACTS-039: Bound traversal over cancelled withdrawal requests","Backlog item 199
+
+Advancing the global head can scan an unlimited prefix of consumed requests. Provide bounded advancement and processing controls.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: A large cancelled prefix can be cleared across multiple transactions without exceeding the block gas limit.","contracts"
+"CONTRACTS-040: Preserve the beneficiary of vault-originated withdrawal requests","Backlog item 200
+
+The vault-originated branch proves entitlement but assigns the requester address as the payment user. Add an explicit, authorized beneficiary flow.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: A vault can request payment for a proven user without receiving that user payment itself, and outsiders cannot nominate arbitrary beneficiaries.","contracts"
+"CONTRACTS-041: Expose withdrawal liabilities and available funding per token","Backlog item 201
+
+Provide read methods for pending and quarantined liabilities, token balance, and any funding deficit using consistent status accounting.
+
+Code area: `Contracts/src/WithdrawalQueue.sol`
+
+Acceptance criteria: Request, cancellation, quarantine, recovery, and settlement update the exposed totals consistently.","contracts"
+"CONTRACTS-042: Reject false-returning collateral transfers in liquidity pools","Backlog item 202
+
+Pool deposit, withdrawal, and resolution payout paths call transfer functions without checking their boolean result. Adopt SafeERC20 or equivalent explicit failure handling.
+
+Code area: `Contracts/src/LiquidityPool.sol`
+
+Acceptance criteria: A token returning false cannot mint LP claims, reduce accounting, or report a completed payout.","contracts"
+"CONTRACTS-043: Reconcile liquidity-pool deposits with the collateral actually received","Backlog item 203
+
+Define support for transfer-fee collateral and compare token balance changes with nominal deposits before issuing LP claims.
+
+Code area: `Contracts/src/LiquidityPool.sol`
+
+Acceptance criteria: A taxed transfer is either rejected atomically or mints claims based only on the documented net amount.","contracts"
+"CONTRACTS-044: Validate the entire position-token identifier encoding","Backlog item 204
+
+Validate reserved outcome bits and upper bits in addition to decoding the market namespace, so malformed IDs cannot alias an authorized market.
+
+Code area: `Contracts/src/PositionToken.sol`
+
+Acceptance criteria: IDs with unsupported outcome bits or oversized address encodings are rejected while normal YES and NO IDs remain mintable.","contracts"
+"CONTRACTS-045: Provide a migration tool for the position-token ID format change","Backlog item 205
+
+The contract documents a breaking move to two reserved outcome bits. Supply an explicit inventory, conversion, and verification process for legacy balances.
+
+Code area: `Contracts/src/PositionToken.sol`
+
+Acceptance criteria: A migration fixture proves that legacy holdings map to the intended market and outcome without collisions or duplicate claims.","contracts"
+"CONTRACTS-046: Return zero voting power before an account first checkpoint","Backlog item 206
+
+getVotingPowerAt should explicitly handle a requested block older than the first checkpoint rather than returning the first recorded value.
+
+Code area: `Contracts/src/VoteDelegation.sol`
+
+Acceptance criteria: Queries before the first checkpoint return zero and exact-checkpoint and between-checkpoint queries retain correct values.","contracts"
+"CONTRACTS-047: Checkpoint affected terminal delegates when delegation routes change","Backlog item 207
+
+Route changes affect voting power beyond the immediate delegatee. Update the historical records of all affected terminal accounts under the chosen chain semantics.
+
+Code area: `Contracts/src/VoteDelegation.sol`
+
+Acceptance criteria: Moving a delegated subtree updates both old and new terminal snapshots without changing historical blocks retroactively.","contracts"
+"CONTRACTS-048: Define historical voting semantics for governance-token transfers","Backlog item 208
+
+Current voting power reads live balances while checkpoints are written on delegation actions. Integrate a checkpoint-capable token or define a synchronized snapshot mechanism.
+
+Code area: `Contracts/src/VoteDelegation.sol`
+
+Acceptance criteria: A token transfer between delegation actions cannot leave proposal snapshot power inconsistent with the documented voting policy.","contracts"
+"CONTRACTS-049: Enforce maximum depth for the whole delegated subtree","Backlog item 209
+
+Checking only the proposed delegatee depth does not account for ancestors already delegating to the moving account. Include subtree depth in route validation.
+
+Code area: `Contracts/src/VoteDelegation.sol`
+
+Acceptance criteria: Attaching an existing long subtree cannot produce a path beyond MAX_CHAIN_DEPTH or truncate otherwise valid voting power.","contracts"
+"CONTRACTS-050: Bound voting-power computation for high-fan-in delegates","Backlog item 210
+
+Live recursive power calculation walks delegator arrays. Establish a scalable accounting or bounded query design for delegates with many inbound accounts.
+
+Code area: `Contracts/src/VoteDelegation.sol`
+
+Acceptance criteria: A documented large-delegator benchmark remains callable within supported RPC and transaction gas limits without losing vote conservation.","contracts"
+"CONTRACTS-051: Implement unique random selection when replacement is disabled","Backlog item 211
+
+The fulfillment path states that without-replacement selection still performs independent draws. Implement the requested selection policy or reject unsupported requests.
+
+Code area: `Contracts/src/RandomSelection.sol`
+
+Acceptance criteria: A unique-selection request returns no duplicate members and rejects counts larger than the eligible population.","contracts"
+"CONTRACTS-052: Authenticate randomness fulfillment through the configured coordinator","Backlog item 212
+
+Replace the owner-driven fulfillment placeholder with authenticated coordinator responses bound to the original request.
+
+Code area: `Contracts/src/RandomSelection.sol`
+
+Acceptance criteria: An owner or unrelated caller cannot inject a seed, and each coordinator request can be fulfilled only once.","contracts"
+"CONTRACTS-053: Snapshot random-selection populations at request time","Backlog item 213
+
+Bind each request to the eligible population version used when it was submitted, rather than relying on a potentially changed members array at fulfillment.
+
+Code area: `Contracts/src/RandomSelection.sol`
+
+Acceptance criteria: Changing population membership after requesting randomness cannot alter the eligible set for that pending request.","contracts"
+"CONTRACTS-054: Use full-precision multiplication and division in LMSR helpers","Backlog item 214
+
+wadMul and wadDiv multiply before division despite comments describing full precision. Use a suitable mulDiv implementation with explicit rounding behavior.
+
+Code area: `Contracts/src/LMSR.sol`
+
+Acceptance criteria: Cases whose intermediate product overflows but final quotient fits succeed, while genuinely overflowing results still revert.","contracts"
+"CONTRACTS-055: Measure LMSR approximation error against a high-precision reference","Backlog item 215
+
+Quantify expWad and lnWad error across their documented domains instead of relying on stated approximation accuracy.
+
+Code area: `Contracts/src/LMSR.sol`
+
+Acceptance criteria: Differential tests publish maximum observed error and enforce an agreed bound around normalization and decomposition boundaries.","contracts"
+"CONTRACTS-056: Derive the LMSR subsidy cushion from bounded numerical error","Backlog item 216
+
+Validate the fixed subsidy cushion against supported outcome counts, liquidity parameters, collateral decimals, and adversarial trade paths.
+
+Code area: `Contracts/src/LMSR.sol`
+
+Acceptance criteria: A reference-model suite demonstrates reserve sufficiency at the documented domain limits or the implementation tightens those limits.","contracts"
+"CONTRACTS-057: Share one LMSR quote implementation between views and execution","Backlog item 217
+
+Buy and sell view methods repeat cost logic used by internal execution helpers. Consolidate the arithmetic while preserving collateral rounding rules.
+
+Code area: `Contracts/src/MarketMaker.sol`
+
+Acceptance criteria: View quotes and executed costs remain identical across outcomes, decimals, and edge-case quantities without parallel formula implementations.","contracts"
+"CONTRACTS-058: Add explicit expiry to on-chain trade instructions","Backlog item 218
+
+Slippage limits constrain price but do not express how long an instruction remains valid. Add a deadline-aware trade entry point and integration guidance.
+
+Code area: `Contracts/src/PredictionMarket.sol`
+
+Acceptance criteria: An otherwise valid instruction cannot execute after its user-specified expiry, even when the market itself remains open.","contracts"
+"CONTRACTS-059: Reject code-less implementations in the custom proxy","Backlog item 219
+
+The custom proxy rejects zero addresses but does not require implementation bytecode during deployment or upgrade. Validate implementation targets.
+
+Code area: `Contracts/src/Proxy.sol`
+
+Acceptance criteria: EOA and empty-code targets are rejected without changing the active implementation or upgrade history.","contracts"
+"CONTRACTS-060: Expose custom-proxy metadata through standard tooling slots","Backlog item 220
+
+Make implementation and admin metadata discoverable by standard ERC1967-aware tooling while preserving isolation from delegated application storage.
+
+Code area: `Contracts/src/Proxy.sol`
+
+Acceptance criteria: Standard slot readers identify the active implementation and admin, and implementation writes cannot corrupt proxy metadata.","contracts"
+"CONTRACTS-061: Add a delayed proposal-and-execution flow for UUPS upgrades","Backlog item 221
+
+Introduce an upgrade proposal containing the implementation, calldata hash, and earliest execution time, with cancellation and explicit execution.
+
+Code area: `Contracts/src/UpgradeableMarket.sol`
+
+Acceptance criteria: An upgrade cannot execute before its delay or with substituted calldata, and cancellation prevents later execution.","contracts"
+"CONTRACTS-062: Define collateral eligibility for rebasing-token behavior","Backlog item 222
+
+Document and enforce whether collateral balances may change independently of transfers, since reserve accounting assumes stable base-unit balances.
+
+Code area: `Contracts/src/MarketMaker.sol`
+
+Acceptance criteria: Onboarding rejects unsupported token behavior or a defined reconciliation mechanism keeps reserves and liabilities consistent through a rebase.","contracts"
+"CONTRACTS-063: Return an explicit error when factory liquidity scaling overflows","Backlog item 223
+
+Validate the combination of minimum liquidity and token decimals before multiplication instead of relying on an arithmetic panic for oversized values.
+
+Code area: `Contracts/src/MarketFactory.sol`
+
+Acceptance criteria: Boundary tests around decimals and maximum input amounts return a stable domain error and preserve deterministic address calculations for valid inputs.","contracts"
+"CONTRACTS-064: Process automatic compounding through bounded position batches","Backlog item 224
+
+performAllEligibleCompounds iterates every registered position. Add cursor-based batches and observable progress for growing position registries.
+
+Code area: `Contracts/src/AutoCompounder.sol`
+
+Acceptance criteria: Keepers can process a large registry across bounded transactions, including inactive or failing positions, without skipping eligible entries.","contracts"
+"CONTRACTS-065: Replace quadratic on-chain market-cap ranking work","Backlog item 225
+
+getTopMarketsByCap copies and bubble-sorts the full registry even for a small limit. Use bounded selection or a maintained ranking design.
+
+Code area: `Contracts/src/MarketCap.sol`
+
+Acceptance criteria: A large-registry benchmark demonstrates lower bounded work for small top-N requests and preserves deterministic ordering for equal caps.","contracts"

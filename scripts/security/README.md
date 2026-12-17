@@ -16,12 +16,16 @@ Resolve each finding through review; do not disable the check to merge it.
 
 ## PR commenting bot
 
-`malware-bot.yml` posts a single comment as `github-actions[bot]` when a PR opens
-or receives new commits, and updates that comment on subsequent scans. It also
+`malware-bot.yml` runs after the read-only **Malware guard** workflow completes
+for a pull request. It posts a single comment as `github-actions[bot]` and
+updates that comment on subsequent scans. It also
 publishes a **Malware bot** commit status on the scanned PR head SHA. A finding
 fails the status; incomplete scans produce an error rather than a pass.
 
-The bot runs the scanner from the trusted base commit using `pull_request_target`.
+The bot uses `workflow_run`, which loads its workflow from the default branch.
+Checkout is pinned to `github.workflow_sha`, the trusted workflow commit, rather
+than any PR or upstream-run commit. This avoids the public-repository Actions
+policy that blocks `pull_request_target` by default.
 It fetches added/modified files as Git blobs through the API, without checking out
 PR code, installing packages, or running PR scripts. It uses the automatic
 `GITHUB_TOKEN`; no external service, API key or bot account is needed. Only
@@ -29,15 +33,24 @@ contents-read, PR-comment-write and commit-status-write permissions are granted.
 The scan caps files at 2 MiB each and 50 MiB total, and fails closed at the
 3,000-file API boundary. Removed files are skipped. Dependencies are not audited.
 
-To activate, merge these files into the default branch; open or update a PR
-afterwards. The bot cannot review its own initial installation using files that
-are not yet in the base branch. Require **Malware bot** as an additional status
+The bot resolves the triggering PR from GitHub's run metadata or the commit's
+associated PRs when metadata is empty (including fork runs). It verifies the
+current open PR's head SHA, head repository, and base repository before scanning,
+and checks the head again before publishing the result. Push and merge-queue
+guard runs are ignored. A failed guard run still triggers an independent scan;
+the bot never trusts upstream artifacts or executes downloaded PR files.
+
+To activate, merge the workflow and bot script together into the default branch,
+then open/update a PR or rerun its **Malware guard** workflow. `workflow_run`
+requires the new bot workflow to exist on the default branch. Existing startup
+failures remain historical; rerunning the old bot definition does not install
+this fix. Require **Malware bot** as an additional status
 check in the branch ruleset once it has reported a result. Keep **Malware guard**
 required for full-tree scanning. The commenting bot handles PR heads, not merge
 groups: if a merge queue is enabled, use **Malware guard** as the required queue
-check rather than requiring **Malware bot** on merge groups. If GitHub Actions policies block
-`pull_request_target`, the repository administrator must explicitly permit this
-workflow/event. Missing bot runs must never be treated as a passing status.
+check rather than requiring **Malware bot** on merge groups. No
+`pull_request_target` policy override is needed. Missing bot runs must never be
+treated as a passing status.
 
 Run bot tests locally with:
 
