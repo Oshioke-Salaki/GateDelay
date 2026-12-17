@@ -39,18 +39,18 @@ export class WebhookController {
 
     const signature: string =
       (req.headers['x-webhook-signature'] as string) ||
-      (req.body as any)?.signature ||
+      req.body?.signature ||
       '';
 
     const timestamp: string =
       (req.headers['x-webhook-timestamp'] as string) ||
-      (req.body as any)?.timestamp ||
+      req.body?.timestamp ||
       '';
 
     // BE-018: stable provider event identifier required
     const providerEventId: string =
       (req.headers['x-provider-event-id'] as string) ||
-      (req.body as any)?.providerEventId ||
+      req.body?.providerEventId ||
       '';
 
     if (!signature || !timestamp || !providerEventId) {

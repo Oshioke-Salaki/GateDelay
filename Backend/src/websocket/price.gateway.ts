@@ -170,12 +170,23 @@ export class PriceGateway
 
   async broadcastPriceUpdate(
     marketId: string,
-    data: { price: number; volume: number; timestamp: number; chainId?: string },
+    data: {
+      price: number;
+      volume: number;
+      timestamp: number;
+      chainId?: string;
+    },
   ) {
-    await this.positionsService.updateMarketPrice(marketId, data.price, data.chainId);
+    await this.positionsService.updateMarketPrice(
+      marketId,
+      data.price,
+      data.chainId,
+    );
     // snapshot portfolio for all users with positions in this market
     const users = await this.positionsService.getUsersForMarket(marketId);
-    await Promise.all(users.map(userId => this.portfolioService.recordSnapshot(userId)));
+    await Promise.all(
+      users.map((userId) => this.portfolioService.recordSnapshot(userId)),
+    );
     this.subscriptions.forEach((markets, socketId) => {
       if (markets.has(marketId)) {
         this.server.to(socketId).emit('priceUpdate', { marketId, ...data });

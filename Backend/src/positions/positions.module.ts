@@ -8,10 +8,14 @@ import { PositionSchema, AppliedExecutionSchema } from './position.schema';
 import { AppCacheModule } from '../cache/cache.module';
 
 @Module({
-  imports: [ConfigModule, MongooseModule.forFeature([
-    { name: 'Position', schema: PositionSchema },
-    { name: 'AppliedExecution', schema: AppliedExecutionSchema },
-  ]), AppCacheModule],
+  imports: [
+    ConfigModule,
+    MongooseModule.forFeature([
+      { name: 'Position', schema: PositionSchema },
+      { name: 'AppliedExecution', schema: AppliedExecutionSchema },
+    ]),
+    AppCacheModule,
+  ],
   controllers: [PositionsController],
   providers: [PositionsService, ExecutionVerifier],
   exports: [PositionsService],

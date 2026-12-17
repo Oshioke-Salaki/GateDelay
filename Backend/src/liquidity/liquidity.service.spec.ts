@@ -42,7 +42,9 @@ describe('LiquidityService', () => {
   };
   const marketModel = {
     createIndexes: jest.fn().mockResolvedValue(undefined),
-    find: jest.fn(() => makeQuery(async () => Array.from(marketRecords.values()))),
+    find: jest.fn(() =>
+      makeQuery(async () => Array.from(marketRecords.values())),
+    ),
     findOne: jest.fn(({ id }: { id: string }) =>
       makeQuery(async () => marketRecords.get(id) ?? null),
     ),
@@ -83,7 +85,10 @@ describe('LiquidityService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        { provide: MarketDataService, useValue: { getFlightResolutionEvidence: jest.fn() } },
+        {
+          provide: MarketDataService,
+          useValue: { getFlightResolutionEvidence: jest.fn() },
+        },
         LiquidityService,
         MarketResolverService,
         CacheService,

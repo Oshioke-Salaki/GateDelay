@@ -1,4 +1,10 @@
-import { Injectable, BadRequestException, Logger, Optional, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  Logger,
+  Optional,
+  Inject,
+} from '@nestjs/common';
 import { ethers } from 'ethers';
 import Redis from 'ioredis';
 
@@ -47,7 +53,9 @@ export class ReplayProtectionService {
   private usingMemoryFallback = false;
 
   constructor(
-    @Optional() @Inject(REPLAY_PROTECTION_REDIS) private readonly redis: Redis | null,
+    @Optional()
+    @Inject(REPLAY_PROTECTION_REDIS)
+    private readonly redis: Redis | null,
     config?: Partial<ReplayProtectionConfig>,
   ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -128,7 +136,9 @@ export class ReplayProtectionService {
         const val = await this.redis.get(`${NONCE_KEY_PREFIX}${nonce}`);
         return val !== null;
       } catch (err) {
-        this.logger.warn(`[ReplayProtection] Redis GET failed: ${(err as Error).message}`);
+        this.logger.warn(
+          `[ReplayProtection] Redis GET failed: ${(err as Error).message}`,
+        );
       }
     }
     return this.memoryNonces.has(nonce);
@@ -197,12 +207,15 @@ export class ReplayProtectionService {
   }
 
   private startMemoryCleanup(): void {
-    setInterval(() => {
-      const cutoff = Date.now() - this.config.nonceTtlMs;
-      for (const [nonce, ts] of this.memoryNonces.entries()) {
-        if (ts < cutoff) this.memoryNonces.delete(nonce);
-      }
-    }, 60 * 60 * 1000);
+    setInterval(
+      () => {
+        const cutoff = Date.now() - this.config.nonceTtlMs;
+        for (const [nonce, ts] of this.memoryNonces.entries()) {
+          if (ts < cutoff) this.memoryNonces.delete(nonce);
+        }
+      },
+      60 * 60 * 1000,
+    );
   }
 }
 
@@ -216,7 +229,8 @@ export const createReplayProtectionMiddleware = (
       if (!nonce || !timestamp || !signature || !signer || !payload) {
         return res.status(400).json({
           success: false,
-          error: 'Missing required fields: nonce, timestamp, signature, signer, payload',
+          error:
+            'Missing required fields: nonce, timestamp, signature, signer, payload',
           code: 'REPLAY_PROTECTION_INVALID_REQUEST',
         });
       }

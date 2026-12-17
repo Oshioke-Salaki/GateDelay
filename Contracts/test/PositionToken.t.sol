@@ -14,6 +14,7 @@ contract MockFactory {
 
     function authorise(address market) external {
         token.authorise(market);
+        token.authoriseBurner(market);
     }
 }
 
@@ -105,12 +106,12 @@ event TransferBatch(
 
     function test_yesId_encoding() public {
         address m = address(0xDEAD);
-        assertEq(token.yesId(m), (uint256(uint160(m)) << 1) | 1);
+        assertEq(token.yesId(m), (uint256(uint160(m)) << 2) | 0);
     }
 
     function test_noId_encoding() public {
         address m = address(0xDEAD);
-        assertEq(token.noId(m), (uint256(uint160(m)) << 1) | 2);
+        assertEq(token.noId(m), (uint256(uint160(m)) << 2) | 1);
     }
 
     // --- Mint ---

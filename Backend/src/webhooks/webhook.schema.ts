@@ -62,7 +62,8 @@ export class WebhookAttempt {
   attemptedAt: Date;
 }
 
-export const WebhookAttemptSchema = SchemaFactory.createForClass(WebhookAttempt);
+export const WebhookAttemptSchema =
+  SchemaFactory.createForClass(WebhookAttempt);
 
 // ─── WebhookEvent ─────────────────────────────────────────────────────────────
 
@@ -141,4 +142,5 @@ export class WebhookEventRecord {
   updatedAt: Date;
 }
 
-export const WebhookEventSchema = SchemaFactory.createForClass(WebhookEventRecord);
+export const WebhookEventSchema =
+  SchemaFactory.createForClass(WebhookEventRecord);

@@ -169,8 +169,9 @@ export class CategoriesService {
     if (result.matchedCount === 0) {
       throw new NotFoundException(`Category with ID ${categoryId} not found`);
     }
-    const previousCategoryId =
-      (await this.marketResolverService.getMarket(marketId))?.categoryId;
+    const previousCategoryId = (
+      await this.marketResolverService.getMarket(marketId)
+    )?.categoryId;
     await this.marketResolverService.updateMarketCategory(marketId, categoryId);
     await this.cacheRefresh.refresh({
       type: 'market.category_changed',

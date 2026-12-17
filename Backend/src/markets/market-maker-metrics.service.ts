@@ -137,28 +137,27 @@ export class MarketMakerMetricsService {
           reserveRaw,
           liabilityRaw,
           tradingVolume,
-        ] =
-          await Promise.all([
-            marketMaker
-              .getFunction('getPrice')
-              .staticCall(canonicalMarketId, 0, overrides),
-            marketMaker
-              .getFunction('getPrice')
-              .staticCall(canonicalMarketId, 1, overrides),
-            marketMaker
-              .getFunction('getMarketReserve')
-              .staticCall(canonicalMarketId, overrides),
-            marketMaker
-              .getFunction('getMarketLiability')
-              .staticCall(canonicalMarketId, overrides),
-            this.getTradingVolume(
-              provider,
-              deploymentAddress,
-              canonicalMarketId,
-              market.creationBlockNumber,
-              blockNumber,
-            ),
-          ]);
+        ] = await Promise.all([
+          marketMaker
+            .getFunction('getPrice')
+            .staticCall(canonicalMarketId, 0, overrides),
+          marketMaker
+            .getFunction('getPrice')
+            .staticCall(canonicalMarketId, 1, overrides),
+          marketMaker
+            .getFunction('getMarketReserve')
+            .staticCall(canonicalMarketId, overrides),
+          marketMaker
+            .getFunction('getMarketLiability')
+            .staticCall(canonicalMarketId, overrides),
+          this.getTradingVolume(
+            provider,
+            deploymentAddress,
+            canonicalMarketId,
+            market.creationBlockNumber,
+            blockNumber,
+          ),
+        ]);
         const reserve = BigInt(reserveRaw);
         const liability = BigInt(liabilityRaw);
         const availableLiquidity =
@@ -181,9 +180,7 @@ export class MarketMakerMetricsService {
           sources: {
             price: 'MARKET_MAKER' as const,
             volume:
-              tradingVolume === null
-                ? null
-                : ('MARKET_MAKER_EVENTS' as const),
+              tradingVolume === null ? null : ('MARKET_MAKER_EVENTS' as const),
             liquidity: 'MARKET_MAKER' as const,
             fees:
               feeBps === null ? null : ('TRADING_AND_MARKET_MAKER' as const),

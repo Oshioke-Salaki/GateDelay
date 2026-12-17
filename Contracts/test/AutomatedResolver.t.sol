@@ -48,6 +48,7 @@ contract AutomatedResolverTest is Test {
         pool = new LiquidityPool(address(collateral), market);
         pool.setResolution(address(resolution));
 
+        vm.prank(admin);
         resolution.registerMarket(market, address(pool), block.timestamp + 1 hours, ORACLE_FEED);
     }
 

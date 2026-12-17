@@ -86,13 +86,13 @@ contract BlacklistTest is Test {
         blacklistContract.blacklist(alice);
 
         vm.prank(owner);
-        vm.expectRevert(Blacklist.AlreadyBlacklisted.selector);
+        vm.expectRevert(abi.encodeWithSelector(Blacklist.AlreadyBlacklisted.selector, alice));
         blacklistContract.blacklist(alice);
     }
 
     function test_UnblacklistNotBlacklistedReverts() public {
         vm.prank(owner);
-        vm.expectRevert(Blacklist.NotBlacklisted.selector);
+        vm.expectRevert(abi.encodeWithSelector(Blacklist.NotBlacklisted.selector, alice));
         blacklistContract.unblacklist(alice);
     }
 
@@ -106,13 +106,14 @@ contract BlacklistTest is Test {
         vm.prank(owner);
         blacklistContract.blacklist(alice);
 
-        vm.expectRevert(Blacklist.BlacklistedAccount.selector);
+        vm.expectRevert(abi.encodeWithSelector(Blacklist.BlacklistedAccount.selector, alice));
         blacklistContract.requireNotBlacklisted(alice);
     }
 
     function test_GetBlacklistedAccountsReturnsActiveList() public {
         vm.prank(owner);
         blacklistContract.blacklist(alice);
+        vm.prank(owner);
         blacklistContract.blacklist(bob);
 
         address[] memory results = blacklistContract.getBlacklistedAccounts();

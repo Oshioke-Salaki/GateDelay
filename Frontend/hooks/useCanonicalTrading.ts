@@ -28,7 +28,7 @@ export function useCanonicalTrading(catalogId?: string) {
   queryFn: async () => {
    if (!client || !catalogId || !chainId) throw new Error("Connect a supported network");
    const market = await fetchMarketById(catalogId);
-   if (market.status !== "open" && market.status !== "active") throw new Error("Market is not open");
+   if (market.status !== "open") throw new Error("Market is not open");
    if (market.deployment?.chainId && market.deployment.chainId !== chainId) throw new Error("Switch to the market network");
    const maker = getMarketMakerAddress(chainId);
    const factoryAddress = market.deployment?.contractAddress;

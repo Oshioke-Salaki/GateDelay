@@ -160,10 +160,10 @@ contract RateLimiter is AccessControl {
     /// @param user User address affected by this operation.
     /// @dev Access: Caller must have the operator role.
     /// @dev Reverts: "RateLimiter: limit not configured" if `limitsExist(limitId)` is false.
-    ///     "RateLimiter: rate limit exceeded" if `!_checkAndUpdate(limitId, user)` is false.
+    ///     "RateLimiter: rate limit exceeded" if `_checkAndUpdate(limitId, user)` is false.
     function recordOperation(bytes32 limitId, address user) external onlyOperator {
         require(limitsExist(limitId), "RateLimiter: limit not configured");
-        require(!_checkAndUpdate(limitId, user), "RateLimiter: rate limit exceeded");
+        require(_checkAndUpdate(limitId, user), "RateLimiter: rate limit exceeded");
     }
 
     /// @notice Executes recordOperationIfAllowed.

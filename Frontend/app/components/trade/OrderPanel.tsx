@@ -566,7 +566,7 @@ export default function OrderPanel({
                 ? "Loading…"
                 : isBalanceError
                 ? "Unavailable"
-                : `$${availableBalance.toFixed(2)}`}
+                : availableBalance === undefined ? "Unavailable" : `$${availableBalance.toFixed(2)}`}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">

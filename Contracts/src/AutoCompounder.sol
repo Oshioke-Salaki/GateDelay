@@ -212,7 +212,8 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
      * @return compoundsExecuted compounds executed produced by the operation.
      * @dev Access: No caller-specific access restriction is imposed.
      */
-    function performAllEligibleCompounds() external nonReentrant returns (uint256 compoundsExecuted) {
+    // Each external performCompound call acquires its own reentrancy guard.
+    function performAllEligibleCompounds() external returns (uint256 compoundsExecuted) {
         for (uint256 i = 1; i <= positionCount; i++) {
             AutoCompoundPosition memory pos = positions[i];
             if (!pos.isActive) continue;

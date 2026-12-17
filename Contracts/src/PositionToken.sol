@@ -400,7 +400,7 @@ contract PositionToken {
     // -------------------------------------------------------------------------
     /// @dev Returns the market encoded in the high bits of a position id.
     function _marketOf(uint256 id) internal pure returns (address) {
-        return address(uint160(id >> 1));
+        return address(uint160(id >> 2));
     }
 
     /// @dev Enforces that `minter` may mint `id` (its own market namespace or global settlement).

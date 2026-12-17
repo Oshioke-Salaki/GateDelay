@@ -89,7 +89,9 @@ export class MarketMakerQuoteService {
     );
     const shares = BigInt(query.shares);
     if (shares > ethers.MaxUint256) {
-      throw new BadRequestException('shares exceeds the uint256 contract limit');
+      throw new BadRequestException(
+        'shares exceeds the uint256 contract limit',
+      );
     }
     const quoteAmount = BigInt(
       query.side === 'buy'

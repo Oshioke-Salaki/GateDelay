@@ -25,7 +25,8 @@ export class PortfolioService {
 
   async getPortfolio(userId: string) {
     const key = CacheKeys.portfolio(userId);
-    const cached = await this.cache.get<ReturnType<typeof this._calculate>>(key);
+    const cached =
+      await this.cache.get<ReturnType<typeof this._calculate>>(key);
     if (cached !== null) return cached;
     const result = await this._calculate(userId);
     await this.cache.set(key, result, CacheTtl.portfolio);
@@ -64,12 +65,25 @@ export class PortfolioService {
 
   private async _calculate(userId: string) {
     const positions = await this.positionsService.getUserPositions(userId);
-    const totalCost = positions.reduce((s, p) => s.plus(p.costBasis), new Big(0));
-    const totalPnl = positions.reduce((s, p) => s.plus(p.pnl).plus(p.realizedPnl), new Big(0));
-    const totalPnlPct = totalCost.gt(0) ? totalPnl.div(totalCost).times(100).toFixed(8, Big.roundHalfUp) : '0';
-    const byMarket = positions.reduce<Record<string, { pnl: string; positions: number }>>((acc, p) => {
+    const totalCost = positions.reduce(
+      (s, p) => s.plus(p.costBasis),
+      new Big(0),
+    );
+    const totalPnl = positions.reduce(
+      (s, p) => s.plus(p.pnl).plus(p.realizedPnl),
+      new Big(0),
+    );
+    const totalPnlPct = totalCost.gt(0)
+      ? totalPnl.div(totalCost).times(100).toFixed(8, Big.roundHalfUp)
+      : '0';
+    const byMarket = positions.reduce<
+      Record<string, { pnl: string; positions: number }>
+    >((acc, p) => {
       if (!acc[p.marketId]) acc[p.marketId] = { pnl: '0', positions: 0 };
-      acc[p.marketId].pnl = new Big(acc[p.marketId].pnl).plus(p.pnl).plus(p.realizedPnl).toFixed(18, Big.roundHalfUp);
+      acc[p.marketId].pnl = new Big(acc[p.marketId].pnl)
+        .plus(p.pnl)
+        .plus(p.realizedPnl)
+        .toFixed(18, Big.roundHalfUp);
       acc[p.marketId].positions += 1;
       return acc;
     }, {});

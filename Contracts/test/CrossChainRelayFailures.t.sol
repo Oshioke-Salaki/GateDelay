@@ -43,7 +43,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_incrementsAttemptCounter() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         MarketRelay.RelayOperation memory op = relay.getRelayOperation(opId);
         uint256 initialAttempts = op.attempts;
@@ -57,7 +57,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_returnsToPendingWhenRetriesAvailable() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.prank(relayer);
         relay.failRelay(opId, "failure 1");
@@ -71,10 +71,10 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_marksFailedAfterMaxRetries() public {
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 2, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 2);
 
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         // Fail 3 times (attempts = 1, 2, 3; maxRetries = 2)
         vm.startPrank(relayer);
@@ -91,10 +91,10 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_canRetryMultipleTimes() public {
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 5, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 5);
 
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         for (uint256 i = 0; i < 4; i++) {
@@ -113,7 +113,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_preventsRetryAfterCompletion() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -127,17 +127,17 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_retry_exponentialBackoffSimulation() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         uint256[] memory timestamps = new uint256[](3);
 
         for (uint256 i = 0; i < 3; i++) {
-            timestamps[i] = block.timestamp;
+            timestamps[i] = vm.getBlockTimestamp();
             vm.prank(relayer);
             relay.failRelay(opId, "temporary failure");
 
             // Simulate exponential backoff: 5min, 10min, 20min
-            vm.warp(block.timestamp + (5 minutes * (2 ** i)));
+            vm.warp(vm.getBlockTimestamp() + (5 minutes * (2 ** i)));
         }
 
         // Verify increasing delays
@@ -150,14 +150,14 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_refund_failedRelayCanBeRefunded() public {
         uint256 relayValue = 50 ether;
-        uint256 fee = 0.05 ether;
+        uint256 fee = 0.26 ether;
 
         vm.prank(alice);
         bytes32 opId = relay.initiateRelay{value: fee}(CHAIN_BASE, "data", relayValue);
 
         // Exhaust retries
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 1, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 1);
 
         vm.startPrank(relayer);
         relay.failRelay(opId, "failure 1");
@@ -169,10 +169,10 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_refund_timeoutEnablesRefund() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         // Fast forward past timeout
-        vm.warp(block.timestamp + 2 hours);
+        vm.warp(vm.getBlockTimestamp() + 2 hours);
 
         relay.checkTimeout(opId);
 
@@ -185,7 +185,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_refund_cancelledRelayTracked() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.prank(alice);
         relay.cancelRelay(opId);
@@ -200,7 +200,7 @@ contract CrossChainRelayFailuresTest is Test {
     function test_refund_partialRefundScenario() public {
         // Test scenario where relay partially executed but needs refund
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.1 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.prank(relayer);
         relay.updateRelayExecuting(opId);
@@ -218,12 +218,12 @@ contract CrossChainRelayFailuresTest is Test {
 
         for (uint256 i = 0; i < 3; i++) {
             vm.prank(alice);
-            opIds[i] = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+            opIds[i] = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
         }
 
         // Fail all
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 1, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 1);
 
         for (uint256 i = 0; i < 3; i++) {
             vm.startPrank(relayer);
@@ -247,7 +247,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_duplicate_sameOperationIdPreventsDoubleCompletion() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -262,8 +262,8 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_duplicate_operationIdIsUnique() public {
         vm.startPrank(alice);
-        bytes32 opId1 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data1", 50 ether);
-        bytes32 opId2 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data2", 50 ether);
+        bytes32 opId1 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data1", 50 ether);
+        bytes32 opId2 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data2", 50 ether);
         vm.stopPrank();
 
         assertTrue(opId1 != opId2, "Operation IDs must be unique");
@@ -275,11 +275,11 @@ contract CrossChainRelayFailuresTest is Test {
         // This tests that the system handles it correctly
 
         vm.startPrank(alice);
-        bytes32 opId1 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId1 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
-        vm.warp(block.timestamp + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
 
-        bytes32 opId2 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId2 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
         vm.stopPrank();
 
         assertTrue(opId1 != opId2, "Different timestamps should produce different IDs");
@@ -287,7 +287,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_duplicate_cannotReplayCompletedOperation() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -302,7 +302,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_duplicate_historyPreventsReplay() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -331,7 +331,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_duplicate_multipleDeliveryAttemptsPrevented() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -351,7 +351,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_pendingToExecutingTransition() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         assertEq(uint256(relay.getRelayStatus(opId)), uint256(MarketRelay.RelayStatus.Pending));
 
@@ -363,7 +363,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_executingToCompletedTransition() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.updateRelayExecuting(opId);
@@ -375,10 +375,10 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_pendingToFailedTransition() public {
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 1, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 1);
 
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.startPrank(relayer);
         relay.failRelay(opId, "fail1");
@@ -390,9 +390,9 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_pendingToTimeoutTransition() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
-        vm.warp(block.timestamp + 2 hours);
+        vm.warp(vm.getBlockTimestamp() + 2 hours);
 
         relay.checkTimeout(opId);
 
@@ -401,7 +401,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_pendingToCancelledTransition() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         vm.prank(alice);
         relay.cancelRelay(opId);
@@ -411,8 +411,8 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_multipleOperationsIndependent() public {
         vm.startPrank(alice);
-        bytes32 opId1 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data1", 50 ether);
-        bytes32 opId2 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data2", 50 ether);
+        bytes32 opId1 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data1", 50 ether);
+        bytes32 opId2 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data2", 50 ether);
         vm.stopPrank();
 
         // Complete first
@@ -428,11 +428,11 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_failureDoesNotAffectOtherOperations() public {
         vm.prank(owner);
-        relay.configureChain(CHAIN_BASE, 1 hours, 1, 5 minutes, 0.01 ether, 50);
+        relay.updateChainConfig(CHAIN_BASE, 1 hours, 1);
 
         vm.startPrank(alice);
-        bytes32 opId1 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data1", 50 ether);
-        bytes32 opId2 = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data2", 50 ether);
+        bytes32 opId1 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data1", 50 ether);
+        bytes32 opId2 = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data2", 50 ether);
         vm.stopPrank();
 
         // Fail first operation
@@ -447,7 +447,7 @@ contract CrossChainRelayFailuresTest is Test {
 
     function test_stateConsistency_chainedStateChanges() public {
         vm.prank(alice);
-        bytes32 opId = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, "data", 50 ether);
+        bytes32 opId = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, "data", 50 ether);
 
         // Pending -> Executing
         vm.prank(relayer);
@@ -475,7 +475,7 @@ contract CrossChainRelayFailuresTest is Test {
 
         vm.startPrank(alice);
         for (uint256 i = 0; i < 5; i++) {
-            opIds[i] = relay.initiateRelay{value: 0.05 ether}(CHAIN_BASE, abi.encode(i), 50 ether);
+            opIds[i] = relay.initiateRelay{value: 0.26 ether}(CHAIN_BASE, abi.encode(i), 50 ether);
         }
         vm.stopPrank();
 
@@ -489,7 +489,7 @@ contract CrossChainRelayFailuresTest is Test {
         vm.prank(alice);
         relay.cancelRelay(opIds[2]);
 
-        vm.warp(block.timestamp + 2 hours);
+        vm.warp(vm.getBlockTimestamp() + 2 hours);
         relay.checkTimeout(opIds[3]);
 
         // Verify each state

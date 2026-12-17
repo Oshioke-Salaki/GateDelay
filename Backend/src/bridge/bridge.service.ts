@@ -24,7 +24,9 @@ import {
 
 const nodeRequire = createRequire(__filename);
 const breakerService = nodeRequire('../../services/breakerService') as {
-  isServiceAllowed: (serviceName: string) => Promise<{ allowed: boolean; state: string; reason?: string }>;
+  isServiceAllowed: (
+    serviceName: string,
+  ) => Promise<{ allowed: boolean; state: string; reason?: string }>;
   executeWithBreaker: <T>(
     serviceName: string,
     fn: () => Promise<T>,
@@ -185,7 +187,7 @@ export class BridgeService {
           recommended: protocol === BridgeProtocol.STARGATE && supported,
           supported,
         };
-      })
+      }),
     );
 
     return quotes;
@@ -256,7 +258,8 @@ export class BridgeService {
           protocol: dto.protocol,
           fromChainId: dto.fromChainId,
           toChainId: dto.toChainId,
-          fromChainName: CHAIN_NAMES[dto.fromChainId] ?? `Chain ${dto.fromChainId}`,
+          fromChainName:
+            CHAIN_NAMES[dto.fromChainId] ?? `Chain ${dto.fromChainId}`,
           toChainName: CHAIN_NAMES[dto.toChainId] ?? `Chain ${dto.toChainId}`,
           tokenSymbol: dto.tokenSymbol,
           tokenAddress: dto.tokenAddress,

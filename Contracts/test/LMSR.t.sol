@@ -49,6 +49,24 @@ contract LMSRTest is Test {
         assertApproxEqRel(sum, WAD, 1e15);
     }
 
+    function testBuyingRaisesChosenPriceAndLowersOtherPrice() public view {
+        uint256[] memory q = new uint256[](2);
+        q[0] = 10 * WAD;
+        assertGt(lmsr.price(q, B, 0), WAD / 2);
+        assertLt(lmsr.price(q, B, 1), WAD / 2);
+        // exp(0.1) / (1 + exp(0.1)) is approximately 0.524979.
+        assertApproxEqAbs(lmsr.price(q, B, 0), 524979187478940000, 1e12);
+    }
+
+    function testBuyCostIncludesBothOutcomes() public view {
+        uint256[] memory beforeBuy = new uint256[](2);
+        uint256[] memory afterBuy = new uint256[](2);
+        afterBuy[0] = 10 * WAD;
+        int256 cost = lmsr.cost(beforeBuy, afterBuy, B);
+        // 100 * ln((1 + exp(0.1)) / 2), rather than the full ten shares.
+        assertApproxEqAbs(cost, int256(5124947951362560000), 1e14);
+    }
+
     // ── Cost is positive for buying ───────────────────────────────────────────
     function testCostPositiveForBuy() public view {
         uint256[] memory qOld = new uint256[](2);

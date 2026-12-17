@@ -20,7 +20,7 @@ contract RateLimiterTest is Test {
         rateLimiter = new RateLimiter();
 
         vm.prank(admin);
-        rateLimiter._grantRole(keccak256("OPERATOR_ROLE"), operator);
+        rateLimiter.grantRole(keccak256("OPERATOR_ROLE"), operator);
     }
 
     // ========== Configuration Tests ==========
@@ -189,6 +189,7 @@ contract RateLimiterTest is Test {
     function test_DifferentLimitsIndependent() public {
         vm.prank(admin);
         rateLimiter.configureRateLimit(LIMIT_TRADES, 2, 1 hours, true);
+        vm.prank(admin);
         rateLimiter.configureRateLimit(LIMIT_WITHDRAWALS, 3, 1 hours, true);
 
         // Use trades limit
@@ -458,6 +459,7 @@ contract RateLimiterTest is Test {
     function test_MultipleWindowsWithDifferentTimeWindows() public {
         vm.prank(admin);
         rateLimiter.configureRateLimit(LIMIT_TRADES, 2, 1 hours, true);
+        vm.prank(admin);
         rateLimiter.configureRateLimit(LIMIT_WITHDRAWALS, 3, 24 hours, true);
 
         // Use up trades

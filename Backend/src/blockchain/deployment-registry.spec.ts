@@ -42,7 +42,12 @@ describe('deployment registry', () => {
     expect(() =>
       parseDeploymentRegistry(
         JSON.stringify({
-          contracts: [{ name: 'Trading', address: '0x0000000000000000000000000000000000000001' }],
+          contracts: [
+            {
+              name: 'Trading',
+              address: '0x0000000000000000000000000000000000000001',
+            },
+          ],
         }),
       ),
     ).toThrow(DeploymentRegistryError);

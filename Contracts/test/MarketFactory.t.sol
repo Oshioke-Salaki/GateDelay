@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import "forge-std/Test.sol";
 import "../src/MarketFactory.sol";
 import "../src/PositionToken.sol";
+import "../src/ERC20Token.sol";
 
 contract MarketFactoryTest is Test {
     event MarketCreated(
@@ -20,6 +21,7 @@ contract MarketFactoryTest is Test {
     address internal validToken = address(0xC011A7);
 
     function setUp() public {
+        validToken = address(new ERC20Token(0));
         // Predict the factory deployment address so PositionToken can restrict
         // authorisation calls to the MarketFactory instance.
         uint256 factoryNonce = vm.getNonce(address(this)) + 1;
@@ -156,7 +158,7 @@ contract MarketFactoryTest is Test {
         assertEq(info.creator, alice);
         assertEq(info.collateralToken, validToken);
         assertEq(info.resolutionDeadline, deadline);
-        assertEq(info.minLiquidity, minLiq);
+        assertEq(info.minLiquidity, minLiq * 1e18);
         assertEq(info.metadataURI, uri);
         assertEq(uint256(info.status), uint256(MarketFactory.MarketStatus.OPEN));
     }
@@ -280,7 +282,8 @@ contract MarketFactoryTest is Test {
         uint128 minLiquidity,
         string calldata metadataURI
     ) public {
-        vm.assume(collateralToken != address(0));
+        vm.assume(uint160(collateralToken) > 0xffff && collateralToken.code.length == 0);
+        vm.etch(collateralToken, validToken.code);
         vm.assume(deadlineOffset > 0);
         vm.assume(minLiquidity > 0);
         vm.assume(bytes(metadataURI).length > 0);

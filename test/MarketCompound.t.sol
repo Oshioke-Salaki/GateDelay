@@ -53,6 +53,7 @@ contract MarketCompoundTest is Test {
             uint256 baseYieldRate,
             ,
             ,
+            ,
             uint256 feeBps,
             bool active
         ) = compounder.markets(1);
@@ -95,7 +96,7 @@ contract MarketCompoundTest is Test {
         compounder.deposit(marketId, 1000e18);
         vm.stopPrank();
 
-        (uint256 depositAmount,) = compounder.userPositions(marketId, alice);
+        (uint256 depositAmount,,) = compounder.userPositions(marketId, alice);
         assertEq(depositAmount, 1000e18);
 
         // Advance time by 10 seconds
@@ -124,14 +125,15 @@ contract MarketCompoundTest is Test {
         uint256 expectedFee = compounder.calculateCompoundFee(10e18, 1000);
         assertEq(expectedFee, 1e18);
 
-        uint256 depositBefore = compounder.userPositions(marketId, alice).depositAmount;
+        (uint256 depositBefore,,) = compounder.userPositions(marketId, alice);
 
         // Alice compounds
         vm.prank(alice);
         uint256 netAmount = compounder.compound(marketId, alice);
 
         assertEq(netAmount, 9e18);
-        assertEq(compounder.userPositions(marketId, alice).depositAmount, depositBefore + 9e18);
+        (uint256 depositAfter,,) = compounder.userPositions(marketId, alice);
+        assertEq(depositAfter, depositBefore + 9e18);
 
         // Double compound should revert
         vm.prank(alice);

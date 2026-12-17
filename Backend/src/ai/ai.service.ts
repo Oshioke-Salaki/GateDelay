@@ -214,9 +214,24 @@ Rules:
         ],
         confidence: 72,
         inputSignals: [
-          { signal: 'social_sentiment', value: 'mixed', weight: '0.30', contribution: '13.5' },
-          { signal: 'news_sentiment', value: 'neutral', weight: '0.30', contribution: '13.5' },
-          { signal: 'trading_volatility', value: 'moderate', weight: '0.40', contribution: '18.0' },
+          {
+            signal: 'social_sentiment',
+            value: 'mixed',
+            weight: '0.30',
+            contribution: '13.5',
+          },
+          {
+            signal: 'news_sentiment',
+            value: 'neutral',
+            weight: '0.30',
+            contribution: '13.5',
+          },
+          {
+            signal: 'trading_volatility',
+            value: 'moderate',
+            weight: '0.40',
+            contribution: '18.0',
+          },
         ],
         providerTimestamp: new Date().toISOString(),
       },

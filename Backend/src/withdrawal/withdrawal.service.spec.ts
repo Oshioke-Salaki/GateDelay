@@ -265,7 +265,10 @@ describe('WithdrawalService', () => {
     it('rejects a signature over the old bare withdrawalId message', async () => {
       const { withdrawalId } = await initiateMultiSig();
       // Old weak message — should now be rejected.
-      const legacySig = await sign(walletA, `GateDelay withdrawal ${withdrawalId}`);
+      const legacySig = await sign(
+        walletA,
+        `GateDelay withdrawal ${withdrawalId}`,
+      );
 
       expect(() =>
         service.addMultiSigSignature(withdrawalId, USER_ID, {
@@ -403,7 +406,9 @@ describe('WithdrawalService', () => {
       const { message } = service.buildApprovalMessage(record);
       const sig = await sign(walletA, message);
 
-      const clock = jest.spyOn(Date, 'now').mockReturnValue((expiry + 1) * 1000);
+      const clock = jest
+        .spyOn(Date, 'now')
+        .mockReturnValue((expiry + 1) * 1000);
       try {
         expect(() =>
           service.addMultiSigSignature(withdrawalId, USER_ID, {
@@ -477,19 +482,16 @@ describe('WithdrawalService', () => {
       expect(result.fields.chainId).toBeDefined();
       expect(result.fields.expiry).toBeDefined();
       expect(result.message).toBe(
-        JSON.stringify(
-          result.fields,
-          [
-            'amount',
-            'chainId',
-            'domain',
-            'expiry',
-            'fromAddress',
-            'toAddress',
-            'tokenAddress',
-            'withdrawalId',
-          ],
-        ),
+        JSON.stringify(result.fields, [
+          'amount',
+          'chainId',
+          'domain',
+          'expiry',
+          'fromAddress',
+          'toAddress',
+          'tokenAddress',
+          'withdrawalId',
+        ]),
       );
     });
 
@@ -883,10 +885,14 @@ describe('WithdrawalService', () => {
       expect(msAfterFirst.status).toBe('pending');
 
       const sigB = await sign(walletB, message);
-      const msAfterSecond = service.addMultiSigSignature(withdrawalId, USER_ID, {
-        signerAddress: walletB.address,
-        signature: sigB,
-      });
+      const msAfterSecond = service.addMultiSigSignature(
+        withdrawalId,
+        USER_ID,
+        {
+          signerAddress: walletB.address,
+          signature: sigB,
+        },
+      );
       expect(msAfterSecond.status).toBe('ready');
     });
 

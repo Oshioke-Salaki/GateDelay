@@ -10,8 +10,14 @@ jest.mock('ethers', () => {
   };
 });
 
-beforeEach(() => { jest.useFakeTimers(); });
-afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); jest.restoreAllMocks(); });
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
 
 import { Test, TestingModule } from '@nestjs/testing';
 import {
@@ -21,7 +27,9 @@ import {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function makeRedis(overrides: Partial<{ set: jest.Mock; get: jest.Mock }> = {}) {
+function makeRedis(
+  overrides: Partial<{ set: jest.Mock; get: jest.Mock }> = {},
+) {
   return {
     set: jest.fn().mockResolvedValue('OK'),
     get: jest.fn().mockResolvedValue(null),
@@ -100,7 +108,6 @@ describe('ReplayProtectionService — Redis-backed', () => {
     const redis = makeRedis();
     const svc = await buildService(redis, { nonceTtlMs: 10_000 });
 
-
     await svc.verifyRequest({
       nonce: 'ttl-nonce',
       timestamp: Date.now(),
@@ -109,7 +116,7 @@ describe('ReplayProtectionService — Redis-backed', () => {
       payload: {},
     });
 
-    const [, , , ttl] = (redis.set as jest.Mock).mock.calls[0];
+    const [, , , ttl] = redis.set.mock.calls[0];
     expect(ttl).toBe(10); // 10_000 ms → 10 s
 
     jest.restoreAllMocks();
@@ -152,7 +159,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
   it('accepts a fresh nonce in memory', async () => {
     const svc = await buildService(null);
 
-
     const result = await svc.verifyRequest({
       nonce: 'mem-nonce-1',
       timestamp: Date.now(),
@@ -167,7 +173,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
 
   it('rejects a replayed nonce in memory', async () => {
     const svc = await buildService(null);
-
 
     const req = {
       nonce: 'mem-replay',
@@ -192,7 +197,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
 
     expect(await svc.isNonceUsed('unknown')).toBe(false);
 
-
     await svc.verifyRequest({
       nonce: 'known',
       timestamp: Date.now(),
@@ -212,7 +216,6 @@ describe('ReplayProtectionService — Redis failure degrades to memory', () => {
       set: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
     });
     const svc = await buildService(redis);
-
 
     // First call: Redis fails → memory fallback → nonce accepted
     const first = await svc.verifyRequest({
@@ -242,7 +245,6 @@ describe('ReplayProtectionService — Redis failure degrades to memory', () => {
 describe('ReplayProtectionService — concurrency simulation', () => {
   it('only one of two concurrent identical nonces is accepted (memory)', async () => {
     const svc = await buildService(null);
-
 
     const req = {
       nonce: 'concurrent-nonce',

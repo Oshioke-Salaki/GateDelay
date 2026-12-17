@@ -105,7 +105,9 @@ describe('MarketsController', () => {
   it('returns an explicit 404 for an unknown market', async () => {
     resolver.getMarket.mockReturnValue(undefined);
 
-    await expect(controller.getById('missing')).rejects.toThrow(NotFoundException);
+    await expect(controller.getById('missing')).rejects.toThrow(
+      NotFoundException,
+    );
     expect(blockchain.getDeployedContract).not.toHaveBeenCalled();
   });
 
@@ -138,7 +140,9 @@ describe('MarketsController', () => {
     });
     marketMakerMetrics.getMetrics.mockResolvedValue([metrics]);
 
-    await expect(controller.list({ page: 1, limit: 20 })).resolves.toMatchObject({
+    await expect(
+      controller.list({ page: 1, limit: 20 }),
+    ).resolves.toMatchObject({
       success: true,
       data: [
         {

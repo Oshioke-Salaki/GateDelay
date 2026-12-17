@@ -75,7 +75,7 @@ export default function MarketInfo({ market }: MarketInfoProps) {
                         className={`text-xl font-bold ${priceChange !== undefined && priceChange >= 0 ? "text-green-600" : "text-red-600"
                             }`}
                     >
-                        {priceChange >= 0 ? "+" : ""}
+                        {priceChange !== undefined && priceChange >= 0 ? "+" : ""}
                         {priceChange === undefined ? "—" : priceChange.toFixed(2) + "%"}
                     </p>
                 </div>

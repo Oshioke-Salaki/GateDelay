@@ -30,7 +30,10 @@ describe('MarketFactoryIndexerService', () => {
     const checkpointModel = {
       createIndexes: jest.fn().mockResolvedValue(undefined),
       findOneAndUpdate: jest.fn(
-        ({ id }: { id: string }, update: { $setOnInsert: Record<string, unknown> }) =>
+        (
+          { id }: { id: string },
+          update: { $setOnInsert: Record<string, unknown> },
+        ) =>
           checkpointQuery(async () => {
             if (!checkpointRecords.has(id)) {
               checkpointRecords.set(id, update.$setOnInsert);
@@ -39,7 +42,10 @@ describe('MarketFactoryIndexerService', () => {
           }),
       ),
       updateOne: jest.fn(
-        ({ id }: { id: string }, update: { $max: { lastProcessedBlock: number } }) => ({
+        (
+          { id }: { id: string },
+          update: { $max: { lastProcessedBlock: number } },
+        ) => ({
           exec: jest.fn(async () => {
             const checkpoint = checkpointRecords.get(id);
             if (!checkpoint) return { matchedCount: 0 };
@@ -89,10 +95,14 @@ describe('MarketFactoryIndexerService', () => {
       .mockResolvedValue(undefined);
 
     await indexer.sync();
-    expect(checkpointRecords.get(`5000:${factoryAddress}`)?.lastProcessedBlock).toBe(-1);
+    expect(
+      checkpointRecords.get(`5000:${factoryAddress}`)?.lastProcessedBlock,
+    ).toBe(-1);
 
     await indexer.sync();
-    expect(checkpointRecords.get(`5000:${factoryAddress}`)?.lastProcessedBlock).toBe(2000);
+    expect(
+      checkpointRecords.get(`5000:${factoryAddress}`)?.lastProcessedBlock,
+    ).toBe(2000);
     expect(processEvent).toHaveBeenCalledTimes(2);
     expect(provider.getLogs).toHaveBeenCalledTimes(4);
   });

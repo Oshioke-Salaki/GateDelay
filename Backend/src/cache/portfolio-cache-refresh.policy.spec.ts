@@ -9,7 +9,10 @@ describe('portfolio cache refresh policy', () => {
 
   it('evicts all affected user portfolios on valuation update', () => {
     expect(
-      planCacheRefresh({ type: 'portfolio.valuation_updated', userIds: ['u1', 'u2'] }),
+      planCacheRefresh({
+        type: 'portfolio.valuation_updated',
+        userIds: ['u1', 'u2'],
+      }),
     ).toEqual({
       keys: [CacheKeys.portfolio('u1'), CacheKeys.portfolio('u2')],
       prefixes: [],

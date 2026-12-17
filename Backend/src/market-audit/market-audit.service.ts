@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import { AuditLog, AuditReport } from './market-audit.entity';
-import { buildPaginationMeta, normalizePagination } from '../../utils/pagination';
+import {
+  buildPaginationMeta,
+  normalizePagination,
+} from '../../utils/pagination';
 import type { PaginationMeta } from '../../utils/pagination';
 
 export const BETA_ACCESS_CHECKER = Symbol('BETA_ACCESS_CHECKER');
@@ -147,7 +150,11 @@ export class MarketAuditService {
     page?: number,
     limit?: number,
   ): { logs: AuditLog[]; meta: PaginationMeta } {
-    const { page: safePage, limit: safeLimit, skip } = normalizePagination({
+    const {
+      page: safePage,
+      limit: safeLimit,
+      skip,
+    } = normalizePagination({
       page,
       limit,
       defaultLimit: 100,

@@ -67,9 +67,7 @@ function readConfiguredClobVenues(): ConfiguredClobVenue[] {
     seenIds.add(id);
     parsedVenues.push({
       id,
-      pairs: venue.pairs.map(
-        (pair: string) => pair.trim().toUpperCase(),
-      ),
+      pairs: venue.pairs.map((pair: string) => pair.trim().toUpperCase()),
     });
   }
 
@@ -82,7 +80,10 @@ export function getConfiguredClobVenuePairs(): ConfiguredClobVenuePair[] {
   );
 }
 
-export function isConfiguredClobVenue(venueId?: string, pair?: string): boolean {
+export function isConfiguredClobVenue(
+  venueId?: string,
+  pair?: string,
+): boolean {
   if (!venueId || !pair) return false;
   const normalizedVenueId = venueId.trim();
   const normalizedPair = pair.trim().toUpperCase();
@@ -99,7 +100,9 @@ export function assertConfiguredClobVenue(
   const normalizedVenueId = venueId?.trim();
   const normalizedPair = pair?.trim().toUpperCase();
   if (!normalizedVenueId || !normalizedPair) {
-    throw new BadRequestException('venueId and pair are required for CLOB orders');
+    throw new BadRequestException(
+      'venueId and pair are required for CLOB orders',
+    );
   }
 
   if (!isConfiguredClobVenue(normalizedVenueId, normalizedPair)) {

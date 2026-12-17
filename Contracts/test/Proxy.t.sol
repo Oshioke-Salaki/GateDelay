@@ -47,6 +47,9 @@ contract ProxyTest is Test {
         require(success2);
         uint256 value = abi.decode(result, (uint256));
         assertEq(value, 42);
+        assertEq(proxy.getImplementation(), address(impl1));
+        assertEq(proxy.getAdmin(), admin);
+        assertEq(proxy.getUpgradeCount(), 1);
     }
 
     function test_UpgradeTo() public {

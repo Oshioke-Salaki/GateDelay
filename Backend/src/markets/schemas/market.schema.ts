@@ -111,6 +111,8 @@ export class MarketFactoryCheckpoint {
   lastProcessedBlock: number;
 }
 
-export type MarketFactoryCheckpointDocument = MarketFactoryCheckpoint & Document;
-export const MarketFactoryCheckpointSchema =
-  SchemaFactory.createForClass(MarketFactoryCheckpoint);
+export type MarketFactoryCheckpointDocument = MarketFactoryCheckpoint &
+  Document;
+export const MarketFactoryCheckpointSchema = SchemaFactory.createForClass(
+  MarketFactoryCheckpoint,
+);

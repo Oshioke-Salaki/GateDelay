@@ -215,7 +215,8 @@ script         = "script"
 solc           = "0.8.28"
 optimizer      = true
 optimizer_runs = 200
-via_ir         = false
+# Match the root profile: full deployment scripts require optimized IR codegen.
+via_ir         = true
 auto_detect_solc = true
 offline = false
 remappings_file = "remappings.txt"
