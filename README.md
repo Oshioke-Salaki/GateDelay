@@ -36,6 +36,8 @@ Outcome is a decentralized flight prediction market built on the Stellar network
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** for install, environment setup, and how to run the Backend, Frontend, and Foundry tests.
 
+For details about pull-request malware checks, see the [security scanner guide](scripts/security/README.md).
+
 ### Quick reference
 
 ### 1. Clone the Repository
