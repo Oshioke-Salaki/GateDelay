@@ -231,7 +231,7 @@ contract MintingPausable is ERC20, Pausable, AccessControl {
     /// @notice Returns pause history.
     /// @return totalPauses total pauses produced by the operation.
     /// @return lastPauseStartTime last pause start time produced by the operation.
-    /// @return lastUnpauseTime last unpause time produced by the operation.
+    /// @return lastUnpausedAt last unpause time produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getPauseHistory() 
         external 
@@ -239,12 +239,12 @@ contract MintingPausable is ERC20, Pausable, AccessControl {
         returns (
             uint256 totalPauses,
             uint256 lastPauseStartTime,
-            uint256 lastUnpauseTime
+            uint256 lastUnpausedAt
         ) 
     {
         totalPauses = pauseCount;
         lastPauseStartTime = pausedAt;
-        lastUnpauseTime = lastUnpauseTime;
+        lastUnpausedAt = lastUnpauseTime;
     }
 
     /// @notice Returns time since pause.

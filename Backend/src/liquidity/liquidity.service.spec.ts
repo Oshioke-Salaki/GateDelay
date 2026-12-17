@@ -1,3 +1,4 @@
+import { MarketDataService } from '../market-data/market-data.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
@@ -32,8 +33,7 @@ describe('LiquidityService', () => {
     exec: () => Promise<T>;
   };
   const makeQuery = <T>(resolve: () => Promise<T>) => {
-    let chain: MarketQuery<T>;
-    chain = {
+    const chain: MarketQuery<T> = {
       lean: () => chain,
       sort: () => chain,
       exec: resolve,
@@ -42,7 +42,9 @@ describe('LiquidityService', () => {
   };
   const marketModel = {
     createIndexes: jest.fn().mockResolvedValue(undefined),
-    find: jest.fn(() => makeQuery(async () => Array.from(marketRecords.values()))),
+    find: jest.fn(() =>
+      makeQuery(async () => Array.from(marketRecords.values())),
+    ),
     findOne: jest.fn(({ id }: { id: string }) =>
       makeQuery(async () => marketRecords.get(id) ?? null),
     ),
@@ -83,6 +85,10 @@ describe('LiquidityService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        {
+          provide: MarketDataService,
+          useValue: { getFlightResolutionEvidence: jest.fn() },
+        },
         LiquidityService,
         MarketResolverService,
         CacheService,

@@ -285,7 +285,9 @@ export class TradeEngineService {
   /**
    * Wrap matching in a per-venue/pair serialised async.queue.
    */
-  private enqueueForMatching(order: OrderDocument): Promise<ClobExecutionResult> {
+  private enqueueForMatching(
+    order: OrderDocument,
+  ): Promise<ClobExecutionResult> {
     const queueKey = JSON.stringify([order.venueId, order.pair]);
     if (!this.matchQueues.has(queueKey)) {
       const q = async.queue<OrderDocument>(

@@ -29,7 +29,13 @@ function makeSnapshotModel(docs: object[] = []) {
 describe('PortfolioService', () => {
   it('recalculates account totals from the latest position state', async () => {
     const positions = [
-      { marketId: '4', status: 'open', costBasis: '2', pnl: '0.5', realizedPnl: '0' },
+      {
+        marketId: '4',
+        status: 'open',
+        costBasis: '2',
+        pnl: '0.5',
+        realizedPnl: '0',
+      },
     ];
     const positionsService = {
       getUserPositions: jest.fn(async () => positions),
@@ -49,16 +55,31 @@ describe('PortfolioService', () => {
   });
 
   describe('cache behaviour', () => {
-    const positions = [{ marketId: '1', status: 'open', costBasis: '1', pnl: '0', realizedPnl: '0' }];
+    const positions = [
+      {
+        marketId: '1',
+        status: 'open',
+        costBasis: '1',
+        pnl: '0',
+        realizedPnl: '0',
+      },
+    ];
     const positionsService = {
       getUserPositions: jest.fn(async () => positions),
       getUsersWithPositions: jest.fn(async () => []),
     } as unknown as PositionsService;
 
     it('returns cached result on cache hit and skips recalculation', async () => {
-      const cached = { totalCost: '1', totalPnl: '0', totalPnlPct: '0', openCount: 1, closedCount: 0, byMarket: {} };
+      const cached = {
+        totalCost: '1',
+        totalPnl: '0',
+        totalPnlPct: '0',
+        openCount: 1,
+        closedCount: 0,
+        byMarket: {},
+      };
       const cache = makeCache();
-      cache.get.mockResolvedValue(cached as any);
+      cache.get.mockResolvedValue(cached);
       const service = new PortfolioService(
         positionsService,
         cache as unknown as CacheService,
@@ -68,7 +89,9 @@ describe('PortfolioService', () => {
       const result = await service.getPortfolio('user-1');
 
       expect(result).toBe(cached);
-      expect((positionsService.getUserPositions as jest.Mock)).not.toHaveBeenCalled();
+      expect(
+        positionsService.getUserPositions as jest.Mock,
+      ).not.toHaveBeenCalled();
     });
 
     it('populates the cache on a miss', async () => {
@@ -103,7 +126,15 @@ describe('PortfolioService', () => {
   });
 
   describe('snapshot persistence', () => {
-    const positions = [{ marketId: '1', status: 'open', costBasis: '1', pnl: '0.1', realizedPnl: '0' }];
+    const positions = [
+      {
+        marketId: '1',
+        status: 'open',
+        costBasis: '1',
+        pnl: '0.1',
+        realizedPnl: '0',
+      },
+    ];
     const positionsService = {
       getUserPositions: jest.fn(async () => positions),
       getUsersWithPositions: jest.fn(async () => ['user-1', 'user-2']),
@@ -132,7 +163,13 @@ describe('PortfolioService', () => {
 
     it('getHistory queries the database sorted by timestamp descending', async () => {
       const stored = [
-        { userId: 'user-1', timestamp: new Date(), totalCost: '1', totalPnl: '0.1', totalPnlPct: '10' },
+        {
+          userId: 'user-1',
+          timestamp: new Date(),
+          totalCost: '1',
+          totalPnl: '0.1',
+          totalPnlPct: '10',
+        },
       ];
       const model = makeSnapshotModel(stored);
       const service = new PortfolioService(
@@ -167,7 +204,10 @@ describe('PortfolioSnapshotScheduler', () => {
   it('captureHourlySnapshots records a snapshot for every active user', async () => {
     const recordSnapshot = jest.fn().mockResolvedValue(undefined);
     const getActiveUserIds = jest.fn().mockResolvedValue(['u1', 'u2', 'u3']);
-    const service = { recordSnapshot, getActiveUserIds } as unknown as PortfolioService;
+    const service = {
+      recordSnapshot,
+      getActiveUserIds,
+    } as unknown as PortfolioService;
     const scheduler = new PortfolioSnapshotScheduler(service);
 
     await scheduler.captureHourlySnapshots();
@@ -182,7 +222,10 @@ describe('PortfolioSnapshotScheduler', () => {
   it('captureHourlySnapshots is a no-op when there are no active users', async () => {
     const recordSnapshot = jest.fn();
     const getActiveUserIds = jest.fn().mockResolvedValue([]);
-    const service = { recordSnapshot, getActiveUserIds } as unknown as PortfolioService;
+    const service = {
+      recordSnapshot,
+      getActiveUserIds,
+    } as unknown as PortfolioService;
     const scheduler = new PortfolioSnapshotScheduler(service);
 
     await scheduler.captureHourlySnapshots();
@@ -191,12 +234,16 @@ describe('PortfolioSnapshotScheduler', () => {
   });
 
   it('captureHourlySnapshots continues when one user snapshot fails', async () => {
-    const recordSnapshot = jest.fn()
+    const recordSnapshot = jest
+      .fn()
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error('db error'))
       .mockResolvedValueOnce(undefined);
     const getActiveUserIds = jest.fn().mockResolvedValue(['u1', 'u2', 'u3']);
-    const service = { recordSnapshot, getActiveUserIds } as unknown as PortfolioService;
+    const service = {
+      recordSnapshot,
+      getActiveUserIds,
+    } as unknown as PortfolioService;
     const scheduler = new PortfolioSnapshotScheduler(service);
 
     await expect(scheduler.captureHourlySnapshots()).resolves.not.toThrow();

@@ -38,7 +38,9 @@ const sign = (payload: WebhookPayload, timestamp: string, secret: string) =>
     .update(`${timestamp}.${JSON.stringify(payload)}`)
     .digest('hex');
 
-const makePayload = (overrides: Partial<WebhookPayload> = {}): WebhookPayload => ({
+const makePayload = (
+  overrides: Partial<WebhookPayload> = {},
+): WebhookPayload => ({
   marketId: 'market-1',
   marketName: 'Flight delayed',
   description: 'Will the flight be delayed?',
@@ -93,20 +95,25 @@ function buildService(opts: {
   process.env.WEBHOOK_TIMESTAMP_WINDOW_MS = '300000';
   process.env.WEBHOOK_MAX_ATTEMPTS = String(opts.maxAttempts ?? 3);
 
-  const liveDoc = opts.liveDoc ?? makeEventDoc({ maxAttempts: opts.maxAttempts ?? 3 });
+  const liveDoc =
+    opts.liveDoc ?? makeEventDoc({ maxAttempts: opts.maxAttempts ?? 3 });
 
   const eventModel = {
     findOne: jest.fn().mockImplementation((query: Record<string, unknown>) => ({
-      exec: jest.fn().mockResolvedValue(
-        'deduplicationKey' in query
-          ? opts.findOneDedup ?? null
-          : opts.findOneReload ?? liveDoc,
-      ),
+      exec: jest
+        .fn()
+        .mockResolvedValue(
+          'deduplicationKey' in query
+            ? (opts.findOneDedup ?? null)
+            : (opts.findOneReload ?? liveDoc),
+        ),
       lean: jest.fn().mockReturnThis(),
     })),
-    create: jest.fn().mockImplementation(async (fields: Record<string, unknown>) =>
-      Object.assign(liveDoc, fields),
-    ),
+    create: jest
+      .fn()
+      .mockImplementation(async (fields: Record<string, unknown>) =>
+        Object.assign(liveDoc, fields),
+      ),
     find: jest.fn().mockReturnValue({
       sort: jest.fn().mockReturnThis(),
       limit: jest.fn().mockReturnThis(),
@@ -125,10 +132,14 @@ function buildService(opts: {
   };
 
   const marketResolver = {
-    registerMarket: jest.fn().mockImplementation(opts.registerMarket ?? (() => {})),
-    getMarket: jest.fn().mockImplementation(
-      opts.getMarket ?? (() => ({ id: 'market-1', title: 'Flight delayed' })),
-    ),
+    registerMarket: jest
+      .fn()
+      .mockImplementation(opts.registerMarket ?? (() => {})),
+    getMarket: jest
+      .fn()
+      .mockImplementation(
+        opts.getMarket ?? (() => ({ id: 'market-1', title: 'Flight delayed' })),
+      ),
   };
 
   const service = new WebhookService(
@@ -155,11 +166,19 @@ describe('WebhookService — ingress validation', () => {
     const timestamp = String(Date.now());
     const raw = Buffer.from('{ "marketId": "market-1" }');
     const signature = createHmac('sha256', secret)
-      .update(`${timestamp}.`).update(raw).digest('hex');
-    expect(service.validateWebhookSignature(raw, signature, timestamp)).toBe(true);
-    expect(service.validateWebhookSignature(
-      Buffer.from('{"marketId":"market-1"}'), signature, timestamp,
-    )).toBe(false);
+      .update(`${timestamp}.`)
+      .update(raw)
+      .digest('hex');
+    expect(service.validateWebhookSignature(raw, signature, timestamp)).toBe(
+      true,
+    );
+    expect(
+      service.validateWebhookSignature(
+        Buffer.from('{"marketId":"market-1"}'),
+        signature,
+        timestamp,
+      ),
+    ).toBe(false);
   });
 
   it('rejects missing secrets at startup', () => {
@@ -175,7 +194,8 @@ describe('WebhookService — ingress validation', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     expect(status.status).toBe('processed');
@@ -191,7 +211,8 @@ describe('WebhookService — ingress validation', () => {
       service.processWebhook(
         Buffer.from(JSON.stringify(payload)),
         sign({ ...payload, marketId: 'other-market' }, timestamp, secret),
-        timestamp, 'provider-event-1',
+        timestamp,
+        'provider-event-1',
       ),
     ).rejects.toThrow(BadRequestException);
   });
@@ -205,7 +226,8 @@ describe('WebhookService — ingress validation', () => {
       service.processWebhook(
         Buffer.from(JSON.stringify(payload)),
         sign(payload, timestamp, secret),
-        timestamp, 'provider-event-1',
+        timestamp,
+        'provider-event-1',
       ),
     ).rejects.toThrow(BadRequestException);
   });
@@ -230,7 +252,11 @@ describe('Fix 1 — internal retries bypass sender timestamp window', () => {
       attemptCount: 0,
       verified: true,
     });
-    const processedDoc = { ...pendingDoc, status: 'processed', resultMarketId: 'market-1' };
+    const processedDoc = {
+      ...pendingDoc,
+      status: 'processed',
+      resultMarketId: 'market-1',
+    };
 
     const { service } = buildService({
       liveDoc: pendingDoc,
@@ -272,7 +298,9 @@ describe('Fix 1 — internal retries bypass sender timestamp window', () => {
       lean: jest.fn().mockReturnThis(),
     });
 
-    await expect(service.retryWebhook('evt-1')).rejects.toThrow(BadRequestException);
+    await expect(service.retryWebhook('evt-1')).rejects.toThrow(
+      BadRequestException,
+    );
   });
 });
 
@@ -281,12 +309,16 @@ describe('Fix 1 — internal retries bypass sender timestamp window', () => {
 describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
   it('keeps the attempt count when a dead-lettered event is retried', async () => {
     const doc = makeEventDoc({ status: 'dead_letter', attemptCount: 3 });
-    const { service, eventModel, attemptModel } = buildService({ liveDoc: doc });
+    const { service, eventModel, attemptModel } = buildService({
+      liveDoc: doc,
+    });
     eventModel.findOne.mockReturnValue({
       exec: jest.fn().mockResolvedValue(doc),
       lean: jest.fn().mockReturnThis(),
     });
-    await expect(service.retryWebhook('evt-1')).rejects.toThrow(BadRequestException);
+    await expect(service.retryWebhook('evt-1')).rejects.toThrow(
+      BadRequestException,
+    );
     expect(doc.attemptCount).toBe(3);
     expect(attemptModel.create).not.toHaveBeenCalled();
   });
@@ -302,7 +334,9 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const { service, secret } = buildService({
       maxAttempts: 3,
       // registerMarket throws a transient (retryable) error
-      registerMarket: () => { throw new Error('DB temporarily unavailable'); },
+      registerMarket: () => {
+        throw new Error('DB temporarily unavailable');
+      },
       // getMarket returns undefined so creation also fails the post-check
       getMarket: () => undefined,
     });
@@ -311,7 +345,8 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     // After 1 transient failure with 3 maxAttempts, the event should be
@@ -338,7 +373,8 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     expect(status.status).toBe('dead_letter');
@@ -349,7 +385,9 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const payload = makePayload();
     const { service, secret, attemptModel } = buildService({
       maxAttempts: 2,
-      registerMarket: () => { throw new Error('transient'); },
+      registerMarket: () => {
+        throw new Error('transient');
+      },
       getMarket: () => undefined,
     });
     const timestamp = String(Date.now());
@@ -357,7 +395,8 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     expect(attemptModel.create).toHaveBeenCalledWith(
@@ -370,7 +409,9 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const { service, secret } = buildService({
       maxAttempts: 3,
       // BadRequestException is classified as permanent
-      registerMarket: () => { throw new BadRequestException('Validation failed'); },
+      registerMarket: () => {
+        throw new BadRequestException('Validation failed');
+      },
       getMarket: () => undefined,
     });
     const timestamp = String(Date.now());
@@ -378,7 +419,8 @@ describe('Fix 2 — durable queue with bounded retries and dead-letter', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     // Permanent error → dead_letter immediately, no retry scheduled
@@ -400,7 +442,12 @@ describe('Fix 3 — real market creation via MarketResolverService', () => {
     const { service, secret, marketResolver } = buildService({});
     const timestamp = String(Date.now());
 
-    await service.processWebhook(Buffer.from(JSON.stringify(payload)), sign(payload, timestamp, secret), timestamp, 'provider-event-1');
+    await service.processWebhook(
+      Buffer.from(JSON.stringify(payload)),
+      sign(payload, timestamp, secret),
+      timestamp,
+      'provider-event-1',
+    );
 
     expect(marketResolver.registerMarket).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -422,7 +469,8 @@ describe('Fix 3 — real market creation via MarketResolverService', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     expect(status.resultMarketId).toBe('market-1');
@@ -433,7 +481,9 @@ describe('Fix 3 — real market creation via MarketResolverService', () => {
     const payload = makePayload();
     const { service, secret } = buildService({
       maxAttempts: 1,
-      registerMarket: () => { throw new Error('Chain unavailable'); },
+      registerMarket: () => {
+        throw new Error('Chain unavailable');
+      },
       getMarket: () => undefined,
     });
     const timestamp = String(Date.now());
@@ -441,7 +491,8 @@ describe('Fix 3 — real market creation via MarketResolverService', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     expect(status.status).not.toBe('processed');
@@ -456,7 +507,8 @@ describe('Fix 3 — real market creation via MarketResolverService', () => {
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     // Bad payload is a permanent error → dead_letter
@@ -478,7 +530,12 @@ describe('Fix 4 — durable storage: DB calls on every ingress and attempt', () 
     const { service, secret, eventModel } = buildService({});
     const timestamp = String(Date.now());
 
-    await service.processWebhook(Buffer.from(JSON.stringify(payload)), sign(payload, timestamp, secret), timestamp, 'provider-event-1');
+    await service.processWebhook(
+      Buffer.from(JSON.stringify(payload)),
+      sign(payload, timestamp, secret),
+      timestamp,
+      'provider-event-1',
+    );
 
     expect(eventModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -494,7 +551,12 @@ describe('Fix 4 — durable storage: DB calls on every ingress and attempt', () 
     const { service, secret, attemptModel } = buildService({});
     const timestamp = String(Date.now());
 
-    await service.processWebhook(Buffer.from(JSON.stringify(payload)), sign(payload, timestamp, secret), timestamp, 'provider-event-1');
+    await service.processWebhook(
+      Buffer.from(JSON.stringify(payload)),
+      sign(payload, timestamp, secret),
+      timestamp,
+      'provider-event-1',
+    );
 
     expect(attemptModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -506,14 +568,17 @@ describe('Fix 4 — durable storage: DB calls on every ingress and attempt', () 
 
   it('deduplicates a second delivery with the same key', async () => {
     const payload = makePayload();
-    const existingDoc = makeEventDoc({ status: 'processed', resultMarketId: 'market-1' });
+    const existingDoc = makeEventDoc({
+      status: 'processed',
+      resultMarketId: 'market-1',
+    });
     const { service, secret, eventModel } = buildService({
       findOneDedup: existingDoc,
     });
     const timestamp = String(Date.now());
 
     // Override the chain to return existing on dedup check
-    (eventModel.findOne as jest.Mock).mockReturnValue({
+    eventModel.findOne.mockReturnValue({
       exec: jest.fn().mockResolvedValue(existingDoc),
       lean: jest.fn().mockReturnThis(),
     });
@@ -521,7 +586,8 @@ describe('Fix 4 — durable storage: DB calls on every ingress and attempt', () 
     const status = await service.processWebhook(
       Buffer.from(JSON.stringify(payload)),
       sign(payload, timestamp, secret),
-      timestamp, 'provider-event-1',
+      timestamp,
+      'provider-event-1',
     );
 
     // Returns current status without creating a new document

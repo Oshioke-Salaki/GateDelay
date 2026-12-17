@@ -35,12 +35,13 @@ export class MarketRecord {
   totalNoStake: string;
 
   @Prop({
+    type: String,
     required: true,
     enum: ['active', 'resolving', 'resolved', 'cancelled'],
   })
   status: MarketStatus;
 
-  @Prop({ enum: ['YES', 'NO', 'VOID'] })
+  @Prop({ type: String, enum: ['YES', 'NO', 'VOID'] })
   outcome?: MarketOutcome;
 
   @Prop({ type: Date })
@@ -110,6 +111,8 @@ export class MarketFactoryCheckpoint {
   lastProcessedBlock: number;
 }
 
-export type MarketFactoryCheckpointDocument = MarketFactoryCheckpoint & Document;
-export const MarketFactoryCheckpointSchema =
-  SchemaFactory.createForClass(MarketFactoryCheckpoint);
+export type MarketFactoryCheckpointDocument = MarketFactoryCheckpoint &
+  Document;
+export const MarketFactoryCheckpointSchema = SchemaFactory.createForClass(
+  MarketFactoryCheckpoint,
+);

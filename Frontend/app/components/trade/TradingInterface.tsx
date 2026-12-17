@@ -17,10 +17,10 @@ export interface Market {
     name: string;
     description: string;
     currentPrice: number;
-    priceChange24h: number;
-    volume24h: number;
-    high24h: number;
-    low24h: number;
+    priceChange24h?: number;
+    volume24h?: number;
+    high24h?: number;
+    low24h?: number;
     totalLiquidity: number;
     expiryDate: string;
     status: MarketStatus;

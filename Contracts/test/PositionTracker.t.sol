@@ -26,8 +26,10 @@ contract PositionTrackerTest is Test {
         tracker = new PositionTracker(address(positionToken), address(factory));
 
         // Authorize markets
+        vm.startPrank(address(factory));
         positionToken.authorise(market1);
         positionToken.authorise(market2);
+        vm.stopPrank();
     }
 
     function test_updatePosition() public {

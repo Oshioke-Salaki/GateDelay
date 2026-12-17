@@ -53,7 +53,10 @@ export class TradingHistoryService {
 
     // Apply sorting
     userTrades.sort((a, b) => {
-      const sortKey: keyof Trade = dto.sortBy === "date" || !dto.sortBy ? "createdAt" : dto.sortBy as keyof Trade;
+      const sortKey: keyof Trade =
+        dto.sortBy === 'date' || !dto.sortBy
+          ? 'createdAt'
+          : (dto.sortBy as keyof Trade);
       let aVal: any = a[sortKey] ?? 0;
       let bVal: any = b[sortKey] ?? 0;
 

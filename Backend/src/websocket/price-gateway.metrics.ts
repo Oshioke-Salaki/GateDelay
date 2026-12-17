@@ -17,7 +17,10 @@ import { ConfigService } from '@nestjs/config';
  */
 
 export type PriceGatewayDisconnectReason =
-  'client' | 'heartbeat-timeout' | 'rejected' | 'unauthenticated';
+  | 'client'
+  | 'heartbeat-timeout'
+  | 'rejected'
+  | 'unauthenticated';
 
 export interface PriceGatewayClientState {
   socketId: string;

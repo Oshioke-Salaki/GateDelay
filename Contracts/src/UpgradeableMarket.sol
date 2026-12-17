@@ -37,6 +37,7 @@ contract UpgradeableMarket is Initializable, UUPSUpgradeable, Ownable {
     /// @notice Initialize the contract.
     /// @dev Access: No caller-specific access restriction is imposed.
     function initialize() public initializer {
+        _transferOwnership(msg.sender);
         _version = 1;
         _upgradeHistory.push(address(this));
         _upgradeLocked = false;
@@ -76,6 +77,7 @@ contract UpgradeableMarket is Initializable, UUPSUpgradeable, Ownable {
         require(!_upgradeLocked, "Upgrade locked");
         
         address oldImplementation = _getImplementation();
+        require(newImplementation != oldImplementation, "Invalid implementation");
         
         // Validate upgrade safety
         _validateUpgradeSafety(oldImplementation, newImplementation);

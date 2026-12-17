@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PageErrorBoundary } from "@/app/components/ui/PageErrorBoundary";
 import { useConnectKitBridge } from "@/app/components/ConnectKitBridgeContext";
 import TradingInterface, { Market } from "@/app/components/trade/TradingInterface";
-import { fetchMarketById } from "@/lib/marketApi";
+import { fetchMarketById, MarketNotFoundError } from "@/lib/marketApi";
 
 type LoadState =
   | { status: "loading" }
@@ -17,6 +17,7 @@ type LoadState =
 const UNAVAILABLE_STATUSES = new Set(["closed", "resolved", "disputed"]);
 
 function isNotFoundError(err: unknown): boolean {
+  if (err instanceof MarketNotFoundError) return true;
   if (!err || typeof err !== "object") return false;
   const candidate = err as { status?: unknown; statusCode?: unknown; response?: { status?: unknown } };
   return (
@@ -37,7 +38,11 @@ export default function TradePage({ params }: { params: { id: string } }) {
     setState({ status: "loading" });
 
     fetchMarketById(marketId)
-      .then((market) => {
+      .then((data) => {
+        const market: Market = {
+          id: data.id, name: data.title, description: data.description, currentPrice: data.yesPrice,
+          totalLiquidity: data.liquidity, expiryDate: data.deadline ?? "", status: data.status,
+        };
         if (cancelled) return;
         if (!market) {
           setState({ status: "not-found" });

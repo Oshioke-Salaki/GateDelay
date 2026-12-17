@@ -38,7 +38,9 @@ export function parseDeploymentRegistry(raw: string): DeploymentEntry[] {
   }
 
   if (!parsed || !Array.isArray(parsed.contracts)) {
-    throw new DeploymentRegistryError('Deployment registry is missing a contracts array');
+    throw new DeploymentRegistryError(
+      'Deployment registry is missing a contracts array',
+    );
   }
 
   return parsed.contracts.map((entry, index) => {

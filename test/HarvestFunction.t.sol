@@ -111,7 +111,7 @@ contract HarvestFunctionTest is Test {
         assertEq(stakeAmount, 1000e18);
 
         // Advance time by 10 seconds
-        vm.warp(block.timestamp + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
 
         // Since Alice is the only staker, she should accrue: 10 * 1e18 = 10e18 rewards
         uint256 pending = harvester.getPendingRewards(sourceId, alice);
@@ -130,7 +130,7 @@ contract HarvestFunctionTest is Test {
         vm.stopPrank();
 
         // Warp 10 seconds (10e18 total rewards)
-        vm.warp(block.timestamp + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
 
         // Expected fee = 10e18 * 10% = 1e18
         // Expected net = 10e18 - 1e18 = 9e18
@@ -166,7 +166,7 @@ contract HarvestFunctionTest is Test {
         vm.stopPrank();
 
         // Warp 10s
-        vm.warp(block.timestamp + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
 
         // Alice harvests
         vm.prank(alice);
@@ -179,7 +179,7 @@ contract HarvestFunctionTest is Test {
         vm.stopPrank();
 
         // Warp 10s
-        vm.warp(block.timestamp + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
 
         // Bob harvests
         vm.prank(bob);
@@ -243,7 +243,7 @@ contract HarvestFunctionTest is Test {
         vm.stopPrank();
 
         // Warp 10s
-        vm.warp(block.timestamp + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
 
         // Alice harvests from both pools
         uint256[] memory sourceIds = new uint256[](2);

@@ -330,12 +330,8 @@ export class NonceManagerService {
   ): Promise<void> {
     // chainId may be passed explicitly when the state has not yet been stored
     // (first init) and chain.chainId is not yet encoded in state.
-    const resolvedChainId =
-      chainId ?? resolveChain(state.network).chainId;
-    await this.cache.set(
-      this.cacheKey(resolvedChainId, state.address),
-      state,
-    );
+    const resolvedChainId = chainId ?? resolveChain(state.network).chainId;
+    await this.cache.set(this.cacheKey(resolvedChainId, state.address), state);
   }
 
   private async pruneExpiredReservations(state: NonceState): Promise<void> {

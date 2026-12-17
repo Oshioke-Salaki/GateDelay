@@ -114,6 +114,12 @@ contract MarketCap is Ownable, ReentrancyGuard {
         uint256 price,
         uint256 totalSupply
     ) external nonReentrant returns (uint256 cap) {
+        return _calculateMarketCap(marketId, price, totalSupply);
+    }
+
+    function _calculateMarketCap(uint256 marketId, uint256 price, uint256 totalSupply)
+        internal returns (uint256 cap)
+    {
         if (marketId == 0) revert ZeroMarketId();
         if (price == 0) revert ZeroPrice();
         if (totalSupply == 0) revert ZeroSupply();
@@ -278,7 +284,7 @@ contract MarketCap is Ownable, ReentrancyGuard {
         uint256 failureCount = 0;
 
         for (uint256 i = 0; i < marketIds.length; i++) {
-            try this.calculateMarketCap(marketIds[i], prices[i], supplies[i]) returns (uint256 cap) {
+            try this.calculateBatchItem(marketIds[i], prices[i], supplies[i]) returns (uint256 cap) {
                 results[i] = BatchCapResult({marketId: marketIds[i], cap: cap, success: true});
                 successCount++;
             } catch {
@@ -288,6 +294,12 @@ contract MarketCap is Ownable, ReentrancyGuard {
         }
 
         emit BatchCapCalculated(successCount, failureCount);
+    }
+
+    /// @dev Called only by this contract while batchCalculateMarketCap holds the guard.
+    function calculateBatchItem(uint256 marketId, uint256 price, uint256 supply) external returns (uint256) {
+        require(msg.sender == address(this), "MarketCap: only self");
+        return _calculateMarketCap(marketId, price, supply);
     }
 
     // -------------------------------------------------------------------------

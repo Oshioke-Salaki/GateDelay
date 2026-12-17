@@ -2,7 +2,10 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { useForm } from "react-hook-form";
-import { useAccount, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
+import { useEstimateGas, useGasPrice } from "wagmi";
+import { useQuery } from "@tanstack/react-query";
+import { encodeFunctionData, parseAbi, parseUnits, formatUnits } from "viem";
+import { useCanonicalTrading } from "@/hooks/useCanonicalTrading";
 import { Market } from "./TradingInterface";
 import { useToast } from "@/hooks/useToast";
 import { useSettings } from "@/hooks/useSettings";
@@ -15,9 +18,9 @@ import {
   getSlippageWarning,
 } from "@/lib/validationRules";
 import StalePriceWarning from "@/components/market/StalePriceWarning";
-import { applySlippage } from "@/lib/slippage";
-import { useFeePolicy } from "@/hooks/useFeePolicy";
-import { useGasEstimate } from "@/hooks/useGasEstimate";
+import { applySlippage } from "@/lib/txUtils";
+
+
 
 // ─── Venue capabilities ───────────────────────────────────────────────────────
 // Only venues listed here support limit orders / leverage in the direct
@@ -85,7 +88,7 @@ export default function OrderPanel({
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Liquidity / market-status warnings (simulated; replace with real API)
+  // Market-status warnings from the loaded market.
   const [marketWarning, setMarketWarning] = useState<string | null>(null);
 
   // Sell-side holdings (outcome shares owned for the selected market/outcome)
@@ -98,13 +101,21 @@ export default function OrderPanel({
   const toast = useToast();
   const { settings } = useSettings();
 
-  const venue = settings.trading.executionVenue;
+  const venue = "marketmaker";
+  const trading = useCanonicalTrading(market.id);
+  const isConnected = trading.isConnected;
+  const availableBalance = trading.availableBalance;
+  const isBalanceLoading = trading.balance.isLoading || trading.context.isLoading;
+  const isBalanceError = trading.balance.isError || trading.context.isError;
+  const refetchBalance = trading.balance.refetch;
+  const isWritePending = trading.phase === "approving" || trading.phase === "trading";
+  const isConfirming = trading.phase === "confirming";
   const capabilities = useMemo(() => getVenueCapabilities(venue), [venue]);
   const supportsLimitOrders = capabilities.limitOrders;
   const supportsLeverage = capabilities.leverage;
 
   const slippageTolerance = settings.trading.defaultSlippage;
-  const { policy: feePolicy, isLoading: feePolicyLoading } = useFeePolicy(venue);
+  const feePolicyLoading = false;
 
   const {
     register,
@@ -131,26 +142,27 @@ export default function OrderPanel({
   // ─── Size-dependent LMSR quote ─────────────────────────────────────────────
   // Quote the entire trade size so the preview reflects the LMSR price curve
   // rather than a linear shares × spot-price estimate.
-  const {
-    cost: quotedCost,
-    isLoading: isQuoteLoading,
-    isError: isQuoteError,
-    error: quoteError,
-  } = useLmsrQuote({
-    marketId: market.id,
-    amount,
-    side: activeTab,
-    enabled: amount > 0,
+  const shares = Number.isFinite(amount) && amount > 0 ? parseUnits(String(amount), 18) : 0n;
+  const quoteQuery = useQuery({
+    queryKey: ["order-quote", market.id, activeTab, shares.toString(), trading.context.data?.chainId],
+    enabled: shares > 0n && !!trading.context.data,
+    queryFn: () => trading.quote(activeTab, 0n, shares),
+    refetchInterval: 10_000,
   });
+  const quotedCost = quoteQuery.data !== undefined && trading.context.data
+    ? Number(formatUnits(quoteQuery.data, trading.context.data.decimals)) : null;
+  const isQuoteLoading = quoteQuery.isLoading;
+  const isQuoteError = quoteQuery.isError || trading.context.isError;
+  const quoteError = quoteQuery.error || trading.context.error;
 
   // ─── Derived figures ───────────────────────────────────────────────────────
   const effectiveOrderType = supportsLimitOrders ? orderType : "market";
   const effectivePrice = effectiveOrderType === "market" ? market.currentPrice : price;
-  const positionSize   = amount * effectivePrice;
+  const positionSize = quotedCost ?? 0;
   const requiredMargin = positionSize / leverage;
 
-  // Mock balance — replace with real wallet / backend query
-  const balance        = 1000;
+  // Collateral balance read from the connected chain.
+  const balance = availableBalance ?? 0;
   const purchasingPower = balance * leverage;
 
   // ─── Sizing source: collateral (buy) vs owned outcome shares (sell) ───────
@@ -164,15 +176,15 @@ export default function OrderPanel({
   const quotePrice = effectivePrice;
   const slippageBounds = useMemo(() => {
     if (!quotePrice || quotePrice <= 0) return null;
-    const notional = amount * quotePrice;
+    const notional = quotedCost ?? 0;
     if (notional <= 0) return null;
-    const { minProceeds, maxCost } = applySlippage(
+    const { minPrice: minProceeds, maxPrice: maxCost } = applySlippage(
       notional,
-      slippageTolerance,
       activeTab,
+      slippageTolerance,
     );
     return { minProceeds, maxCost };
-  }, [quotePrice, amount, slippageTolerance, activeTab]);
+  }, [quotePrice, quotedCost, slippageTolerance, activeTab]);
 
   const isQuoteStale = useMemo(() => {
     // A quote is stale when the market price has drifted from the price the
@@ -188,21 +200,27 @@ export default function OrderPanel({
   );
 
   // ─── Fee + gas estimates ──────────────────────────────────────────────────
-  const feeBps = feePolicy?.tradingFeeBps ?? 0;
+  const feeBps = 0; // The direct canonical route does not use the fee wrapper.
   const tradingFee = (positionSize * feeBps) / 10_000;
 
-  const {
-    estimate: gasEstimate,
-    isLoading: gasLoading,
-    error: gasError,
-  } = useGasEstimate({
-    venue,
-    orderType: effectiveOrderType,
-    marketId: market.id,
-    amount,
-    price: quotePrice,
-    side: activeTab,
+  const executionAbi = parseAbi([
+    "function buy(uint256 outcome,uint256 shares,uint256 maxCost) returns (uint256)",
+    "function sell(uint256 outcome,uint256 shares,uint256 minProceeds) returns (uint256)",
+  ]);
+  const quoteUnits = quoteQuery.data ?? 0n;
+  const toleranceBps = BigInt(Math.round(slippageTolerance * 100));
+  const executionBound = activeTab === "buy"
+    ? (quoteUnits * (10000n + toleranceBps) + 9999n) / 10000n
+    : quoteUnits * (10000n - toleranceBps) / 10000n;
+  const gas = useEstimateGas({ to: trading.context.data?.execution,
+    data: encodeFunctionData({ abi: executionAbi, functionName: activeTab, args: [0n, shares, executionBound] }),
+    query: { enabled: !!trading.context.data && shares > 0n && quoteQuery.data !== undefined && isConnected },
   });
+  const gasPrice = useGasPrice();
+  const gasEstimate = gas.data !== undefined && gasPrice.data !== undefined
+    ? { nativeCost: formatUnits(gas.data * gasPrice.data, 18) } : null;
+  const gasLoading = gas.isLoading;
+  const gasError = gas.error;
 
   // ─── Simulated market-status check ────────────────────────────────────────
   // In production, drive this from a real API / WebSocket feed.
@@ -225,38 +243,10 @@ export default function OrderPanel({
     }
   }, [supportsLimitOrders, supportsLeverage, orderType, rawLeverage, setValue]);
 
-  // ─── Load owned outcome shares for sells ──────────────────────────────────
   useEffect(() => {
-    if (!isSell || !userAddress) {
-      setOwnedShares(null);
-      setHoldingsLoading(false);
-      return;
-    }
-
-    let cancelled = false;
-    setHoldingsLoading(true);
-
-    (async () => {
-      try {
-        const res = await fetch(
-          `/api/wallet/${encodeURIComponent(userAddress)}/positions` +
-            `?marketId=${encodeURIComponent(market.id)}` +
-            `&outcome=${encodeURIComponent(activeTab)}`,
-        );
-        if (!res.ok) throw new Error("Failed to load holdings");
-        const data = (await res.json()) as { shares?: number };
-        if (!cancelled) setOwnedShares(Number(data.shares ?? 0));
-      } catch {
-        if (!cancelled) setOwnedShares(0);
-      } finally {
-        if (!cancelled) setHoldingsLoading(false);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isSell, userAddress, market.id, activeTab]);
+    setHoldingsLoading(trading.holdings.isLoading);
+    setOwnedShares(trading.holdings.data ? Number(formatUnits(trading.holdings.data[0], 18)) : null);
+  }, [trading.holdings.data, trading.holdings.isLoading]);
 
   // ─── Refresh the quote when slippage changes or the quote goes stale ──────
   useEffect(() => {
@@ -265,7 +255,7 @@ export default function OrderPanel({
     setIsRefreshingQuote(true);
     (async () => {
       try {
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        await quoteQuery.refetch();
       } finally {
         if (!cancelled) setIsRefreshingQuote(false);
       }
@@ -288,13 +278,6 @@ export default function OrderPanel({
       ? `Insufficient purchasing power. You need $${positionSize.toFixed(2)} but have $${purchasingPower.toFixed(2)}.`
       : null;
   })();
-
-  // ─── Refresh balance after confirmed transactions ──────────────────────────
-  useEffect(() => {
-    if (isConfirmed) {
-      refetchBalance();
-    }
-  }, [isConfirmed, refetchBalance]);
 
   // ─── Handlers ─────────────────────────────────────────────────────────────
 
@@ -349,7 +332,7 @@ export default function OrderPanel({
           `Slippage Tolerance: ${slippageTolerance}%\n` +
           `${boundsLine}\n` +
           `Trading Fee: $${tradingFee.toFixed(2)}\n` +
-          `Estimated Gas: ${gasEstimate ? `$${gasEstimate.totalCostUsd.toFixed(2)}` : "unavailable"}\n\n` +
+          `Estimated Gas: ${gasEstimate ? `${gasEstimate.nativeCost} native tokens` : "unavailable"}\n\n` +
           `Do you want to proceed?`,
       );
       if (!confirmed) return;
@@ -365,36 +348,10 @@ export default function OrderPanel({
 
     setIsSubmitting(true);
     try {
-      const contract = getOrderContractConfig(market);
-      const hash = await writeContractAsync({
-        ...contract,
-        functionName: activeTab === "buy" ? "buy" : "sell",
-        args: [
-          market.id,
-          data.amount,
-          orderType === "market" ? 0 : Number(data.price),
-          leverage,
-          quotedCost,
-        ],
-      });
-
-      trackTransaction(hash, {
-        type: "order",
-        marketId: market.id,
-        side: activeTab,
-        amount: data.amount,
-      });
-
-      // Wait for the receipt; success is only reported once execution confirms.
-      const receipt = await waitForReceipt(hash);
-
-      if (receipt.status !== "success") {
-        toast.error(
-          "Order Failed",
-          "The transaction was reverted on-chain. No order was placed.",
-        );
-        return;
+      if (!isConnected || isBalanceError || isBalanceLoading || insufficientBalance) {
+        throw new Error(insufficientBalance ?? "Wallet balance is unavailable");
       }
+      await trading.execute(activeTab, 0n, parseUnits(String(data.amount), 18), slippageTolerance, undefined, executionBound);
 
       toast.success(
         "Order Placed",
@@ -413,12 +370,12 @@ export default function OrderPanel({
       }
     } finally {
       setIsSubmitting(false);
-      resetWrite();
+
     }
   };
 
   const handleSetPercentage = (percentage: number) => {
-    if (sizingUnavailable) return;
+    if (sizingUnavailable || !Number.isFinite(maxAmount)) return;
     const base = isSell ? ownedShares ?? 0 : maxAmount;
     const raw = (base * percentage) / 100;
     const clamped = isSell ? Math.min(raw, ownedShares ?? 0) : raw;
@@ -609,7 +566,7 @@ export default function OrderPanel({
                 ? "Loading…"
                 : isBalanceError
                 ? "Unavailable"
-                : `$${availableBalance.toFixed(2)}`}
+                : availableBalance === undefined ? "Unavailable" : `$${availableBalance.toFixed(2)}`}
             </span>
           </div>
           <div className="flex items-center justify-between text-xs">
@@ -662,7 +619,7 @@ export default function OrderPanel({
             isMarketClosed ||
             isRefreshingQuote ||
             isQuoteStale ||
-            sizingUnavailable
+            sizingUnavailable || !isConnected || isBalanceLoading || isBalanceError || isQuoteLoading || isQuoteError
           }
           title={
             !userAddress
@@ -704,7 +661,7 @@ export default function OrderPanel({
               : gasError
               ? "Gas: unavailable"
               : gasEstimate
-              ? `Gas: ~$${gasEstimate.totalCostUsd.toFixed(2)}`
+              ? `Gas: ~${gasEstimate.nativeCost} native tokens`
               : "Gas: —"}
           </p>
         </div>

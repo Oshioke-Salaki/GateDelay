@@ -59,6 +59,7 @@ contract CoreFlowGasTest is Test {
         ERC20Token token = new ERC20Token(0);
         MarketMaker mm = new MarketMaker(address(token));
         Trading trading = new Trading(address(mm), 30, 0, address(this));
+        mm.setApprovedWrapper(address(trading), true);
         address resolver = address(0xBEEF);
         mm.setApprovedResolver(resolver, true);
         token.mint(address(this), 10_000 ether);

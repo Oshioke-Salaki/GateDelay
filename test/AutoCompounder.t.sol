@@ -73,8 +73,8 @@ contract AutoCompounderTest is Test {
         autoCompounder.unregisterPosition(positionId);
         vm.stopPrank();
 
-        AutoCompoundPosition memory pos = autoCompounder.positions(positionId);
-        assertFalse(pos.isActive);
+        (, , , , bool isActive) = autoCompounder.positions(positionId);
+        assertFalse(isActive);
     }
 
     function test_UpdateYieldThreshold() public {
@@ -84,7 +84,8 @@ contract AutoCompounderTest is Test {
         autoCompounder.updateYieldThreshold(positionId, 5e18);
         vm.stopPrank();
 
-        assertEq(autoCompounder.positions(positionId).minYieldThreshold, 5e18);
+        (, , uint256 minYieldThreshold, , ) = autoCompounder.positions(positionId);
+        assertEq(minYieldThreshold, 5e18);
     }
 
     // ── Auto-Compound Tests ───────────────────────────────────────────────────

@@ -14,14 +14,17 @@ contract Proxy {
     // -------------------------------------------------------------------------
     // Storage
     // -------------------------------------------------------------------------
-    /// @dev Implementation contract address (stored at slot 0)
-    address private _implementation;
+    // Keep proxy metadata outside the implementation's ordinary storage slots.
+    struct ProxyStorage {
+        address implementation;
+        address admin;
+        address[] upgradeHistory;
+    }
 
-    /// @dev Proxy admin address (stored at slot 1)
-    address private _proxyAdmin;
-
-    /// @dev Upgrade history tracking
-    address[] private _upgradeHistory;
+    function _proxyStorage() private pure returns (ProxyStorage storage state) {
+        bytes32 slot = keccak256("gatedelay.proxy.storage");
+        assembly { state.slot := slot }
+    }
 
     // -------------------------------------------------------------------------
     // Events
@@ -36,9 +39,9 @@ contract Proxy {
         if (implementation == address(0)) revert ZeroImplementation();
         if (admin == address(0)) revert InvalidProxyAdmin();
 
-        _implementation = implementation;
-        _proxyAdmin = admin;
-        _upgradeHistory.push(implementation);
+        _proxyStorage().implementation = implementation;
+        _proxyStorage().admin = admin;
+        _proxyStorage().upgradeHistory.push(implementation);
     }
 
     // -------------------------------------------------------------------------
@@ -48,14 +51,14 @@ contract Proxy {
     /// @notice Upgrade the implementation contract.
     /// @param newImplementation Address of the new implementation.
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
-    /// @dev Reverts: `InvalidProxyAdmin` if `msg.sender != _proxyAdmin` is true.
+    /// @dev Reverts: `InvalidProxyAdmin` if `msg.sender != _proxyStorage().admin` is true.
     ///     `ZeroImplementation` if `newImplementation == address(0)` is true.
     function upgradeTo(address newImplementation) external {
-        if (msg.sender != _proxyAdmin) revert InvalidProxyAdmin();
+        if (msg.sender != _proxyStorage().admin) revert InvalidProxyAdmin();
         if (newImplementation == address(0)) revert ZeroImplementation();
 
-        _implementation = newImplementation;
-        _upgradeHistory.push(newImplementation);
+        _proxyStorage().implementation = newImplementation;
+        _proxyStorage().upgradeHistory.push(newImplementation);
 
         emit Upgraded(newImplementation, msg.sender);
     }
@@ -63,14 +66,14 @@ contract Proxy {
     /// @notice Change the proxy admin.
     /// @param newAdmin Address of the new admin.
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
-    /// @dev Reverts: `InvalidProxyAdmin` if `msg.sender != _proxyAdmin` is true. `InvalidProxyAdmin`
+    /// @dev Reverts: `InvalidProxyAdmin` if `msg.sender != _proxyStorage().admin` is true. `InvalidProxyAdmin`
     ///     if `newAdmin == address(0)` is true.
     function changeAdmin(address newAdmin) external {
-        if (msg.sender != _proxyAdmin) revert InvalidProxyAdmin();
+        if (msg.sender != _proxyStorage().admin) revert InvalidProxyAdmin();
         if (newAdmin == address(0)) revert InvalidProxyAdmin();
 
-        address oldAdmin = _proxyAdmin;
-        _proxyAdmin = newAdmin;
+        address oldAdmin = _proxyStorage().admin;
+        _proxyStorage().admin = newAdmin;
 
         emit AdminChanged(oldAdmin, newAdmin);
     }
@@ -83,28 +86,28 @@ contract Proxy {
     /// @return Implementation returned by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getImplementation() external view returns (address) {
-        return _implementation;
+        return _proxyStorage().implementation;
     }
 
     /// @notice Get the current proxy admin.
     /// @return Admin returned by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getAdmin() external view returns (address) {
-        return _proxyAdmin;
+        return _proxyStorage().admin;
     }
 
     /// @notice Get the upgrade history.
     /// @return Upgrade history returned by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getUpgradeHistory() external view returns (address[] memory) {
-        return _upgradeHistory;
+        return _proxyStorage().upgradeHistory;
     }
 
     /// @notice Get the number of upgrades.
     /// @return Upgrade count returned by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getUpgradeCount() external view returns (uint256) {
-        return _upgradeHistory.length;
+        return _proxyStorage().upgradeHistory.length;
     }
 
     // -------------------------------------------------------------------------
@@ -113,7 +116,7 @@ contract Proxy {
 
     /// @notice Delegate all calls to the implementation contract.
     fallback() external payable {
-        address impl = _implementation;
+        address impl = _proxyStorage().implementation;
         assembly {
             calldatacopy(0, 0, calldatasize())
             let result := delegatecall(gas(), impl, 0, calldatasize(), 0, 0)

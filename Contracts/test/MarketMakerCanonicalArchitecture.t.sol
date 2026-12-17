@@ -69,7 +69,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
         internal
         returns (uint256 marketId, uint256 resolutionTime, uint256 subsidy)
     {
-        resolutionTime = block.timestamp + delaySeconds;
+        resolutionTime = vm.getBlockTimestamp() + delaySeconds;
         subsidy = mm.requiredInitialSubsidy(numOutcomes, b);
         vm.startPrank(creator);
         collateral.approve(address(mm), subsidy);
@@ -83,7 +83,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
         uint256 minLiqWhole,
         uint256 delaySeconds
     ) internal returns (address market, uint256 marketId, uint256 deadline, uint256 subsidy) {
-        deadline = block.timestamp + delaySeconds;
+        deadline = vm.getBlockTimestamp() + delaySeconds;
         subsidy = mm.requiredInitialSubsidy(numOutcomes, b);
         uint256 scaledMinLiq = minLiqWhole * WAD;
         if (scaledMinLiq > subsidy) subsidy = scaledMinLiq;
@@ -152,7 +152,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
 
     function test_1367_factoryFourArgCreateMarketLinksCanonicallyAndRejectsWrongCollateral() public {
         ERC20Token otherToken = new ERC20Token(0);
-        uint256 deadline = block.timestamp + 1 days;
+        uint256 deadline = vm.getBlockTimestamp() + 1 days;
 
         vm.prank(creator);
         vm.expectRevert(MarketFactory.CollateralMismatch.selector);
@@ -295,7 +295,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
 
     function test_1367_addLiquidityAndPauseUnpauseSynchronizeWithMarketMaker() public {
         // Create market with minLiquidity = 100 WAD, initial subsidy = required (~69.325 WAD < 100 WAD)
-        uint256 deadline = block.timestamp + 1 days;
+        uint256 deadline = vm.getBlockTimestamp() + 1 days;
         uint256 minSub = mm.requiredInitialSubsidy(2, B);
         vm.startPrank(creator);
         collateral.approve(address(factory), minSub);
@@ -394,15 +394,15 @@ contract MarketMakerCanonicalArchitectureTest is Test {
         vm.startPrank(creator);
         collateral.approve(address(mm), sub);
         vm.expectRevert(MarketMaker.InvalidResolver.selector);
-        mm.createMarket("Self-resolved market", 2, B, block.timestamp + 1 days, creator, sub);
+        mm.createMarket("Self-resolved market", 2, B, vm.getBlockTimestamp() + 1 days, creator, sub);
 
         // Unapproved resolver address rejected
         vm.expectRevert(MarketMaker.InvalidResolver.selector);
-        mm.createMarket("Unapproved resolver", 2, B, block.timestamp + 1 days, alice, sub);
+        mm.createMarket("Unapproved resolver", 2, B, vm.getBlockTimestamp() + 1 days, alice, sub);
 
         // Past or current resolutionTime rejected
         vm.expectRevert(MarketMaker.InvalidResolutionTime.selector);
-        mm.createMarket("Immediate resolution", 2, B, block.timestamp, resolver, sub);
+        mm.createMarket("Immediate resolution", 2, B, vm.getBlockTimestamp(), resolver, sub);
         vm.stopPrank();
     }
 
@@ -550,7 +550,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
     // =========================================================================
 
     function test_1369_rejectsInsufficientInitialSubsidyDirectAndViaFactory() public {
-        uint256 deadline = block.timestamp + 1 days;
+        uint256 deadline = vm.getBlockTimestamp() + 1 days;
 
         uint256 req2 = mm.requiredInitialSubsidy(2, B);
         uint256 req3 = mm.requiredInitialSubsidy(3, B);
@@ -644,7 +644,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
         uint256 subsidy = mm.requiredInitialSubsidy(numOutcomes, b);
         collateral.mint(creator, subsidy);
 
-        uint256 deadline = block.timestamp + 1 days;
+        uint256 deadline = vm.getBlockTimestamp() + 1 days;
         vm.startPrank(creator);
         collateral.approve(address(mm), subsidy);
         uint256 marketId = mm.createMarket("Fuzz single outcome", numOutcomes, b, deadline, resolver, subsidy);

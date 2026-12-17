@@ -125,8 +125,13 @@ export class MarketFactoryIndexerService implements OnModuleInit {
     const configuredStartBlock = Number(
       this.config.get<number>('MARKET_FACTORY_START_BLOCK', 0),
     );
-    if (!Number.isSafeInteger(configuredStartBlock) || configuredStartBlock < 0) {
-      throw new Error('MARKET_FACTORY_START_BLOCK must be a non-negative integer');
+    if (
+      !Number.isSafeInteger(configuredStartBlock) ||
+      configuredStartBlock < 0
+    ) {
+      throw new Error(
+        'MARKET_FACTORY_START_BLOCK must be a non-negative integer',
+      );
     }
 
     const checkpoint = await this.checkpoints
@@ -165,7 +170,13 @@ export class MarketFactoryIndexerService implements OnModuleInit {
         (left, right) =>
           left.blockNumber - right.blockNumber || left.index - right.index,
       )) {
-        await this.indexEvent(log, deployment, factoryAddress, chainId, provider);
+        await this.indexEvent(
+          log,
+          deployment,
+          factoryAddress,
+          chainId,
+          provider,
+        );
       }
 
       const advanced = await this.checkpoints
@@ -175,7 +186,9 @@ export class MarketFactoryIndexerService implements OnModuleInit {
         )
         .exec();
       if (advanced.matchedCount === 0) {
-        throw new Error(`Checkpoint ${checkpointId} disappeared during indexing`);
+        throw new Error(
+          `Checkpoint ${checkpointId} disappeared during indexing`,
+        );
       }
       lastProcessedBlock = toBlock;
     }
@@ -193,16 +206,22 @@ export class MarketFactoryIndexerService implements OnModuleInit {
       data: log.data,
     });
     if (!parsed || parsed.name !== 'MarketCreated') {
-      throw new Error(`Unable to decode MarketCreated log at ${log.blockNumber}`);
+      throw new Error(
+        `Unable to decode MarketCreated log at ${log.blockNumber}`,
+      );
     }
 
     const marketAddress = ethers.getAddress(String(parsed.args.market));
     const creator = ethers.getAddress(String(parsed.args.creator));
-    const collateralToken = ethers.getAddress(String(parsed.args.collateralToken));
+    const collateralToken = ethers.getAddress(
+      String(parsed.args.collateralToken),
+    );
     const deadlineSeconds = BigInt(parsed.args.resolutionDeadline);
     const deadline = new Date(Number(deadlineSeconds * 1_000n));
     if (!Number.isFinite(deadline.getTime())) {
-      throw new Error(`Invalid resolution deadline for market ${marketAddress}`);
+      throw new Error(
+        `Invalid resolution deadline for market ${marketAddress}`,
+      );
     }
 
     const marketContract = new ethers.Contract(
@@ -246,7 +265,9 @@ export class MarketFactoryIndexerService implements OnModuleInit {
     try {
       let json: string;
       if (uri.startsWith(base64Prefix)) {
-        json = Buffer.from(uri.slice(base64Prefix.length), 'base64').toString('utf8');
+        json = Buffer.from(uri.slice(base64Prefix.length), 'base64').toString(
+          'utf8',
+        );
       } else if (uri.startsWith(jsonPrefix)) {
         json = decodeURIComponent(uri.slice(jsonPrefix.length));
       } else {
@@ -254,8 +275,14 @@ export class MarketFactoryIndexerService implements OnModuleInit {
       }
 
       const metadata: unknown = JSON.parse(json);
-      if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-        this.logger.warn('Skipping inline market metadata that is not a JSON object');
+      if (
+        !metadata ||
+        typeof metadata !== 'object' ||
+        Array.isArray(metadata)
+      ) {
+        this.logger.warn(
+          'Skipping inline market metadata that is not a JSON object',
+        );
         return undefined;
       }
       const fields = metadata as Record<string, unknown>;
@@ -270,9 +297,14 @@ export class MarketFactoryIndexerService implements OnModuleInit {
       return {
         title: typeof fields.title === 'string' ? fields.title : undefined,
         description:
-          typeof fields.description === 'string' ? fields.description : undefined,
-        category: typeof fields.category === 'string' ? fields.category : undefined,
-        resolutionCriteria: isMarketResolutionCriteria(fields.resolutionCriteria)
+          typeof fields.description === 'string'
+            ? fields.description
+            : undefined,
+        category:
+          typeof fields.category === 'string' ? fields.category : undefined,
+        resolutionCriteria: isMarketResolutionCriteria(
+          fields.resolutionCriteria,
+        )
           ? fields.resolutionCriteria
           : undefined,
       };

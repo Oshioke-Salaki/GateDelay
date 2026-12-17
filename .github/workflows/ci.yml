@@ -47,6 +47,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Checkout OpenZeppelin upgradeable contracts (v5.6.1)
+        uses: actions/checkout@v4
+        with:
+          repository: OpenZeppelin/openzeppelin-contracts-upgradeable
+          ref: v5.6.1
+          path: Contracts/lib/openzeppelin-contracts-upgradeable
+          persist-credentials: false
+
       - name: Install Foundry (pinned version)
         uses: foundry-rs/foundry-toolchain@v1
         with:

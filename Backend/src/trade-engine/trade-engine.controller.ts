@@ -68,10 +68,7 @@ export class TradeEngineController {
 
   /** GET /trade-engine/order-book/:pair — CLOB book scoped to a configured venue */
   @Get('order-book/:pair')
-  getOrderBook(
-    @Param('pair') pair: string,
-    @Query('venueId') venueId: string,
-  ) {
+  getOrderBook(@Param('pair') pair: string, @Query('venueId') venueId: string) {
     return this.tradeEngineService.getOrderBook(venueId, pair);
   }
 }

@@ -34,7 +34,10 @@ export const PositionSchema = new Schema<StoredPosition>({
   openedAt: { type: Date, required: true },
   closedAt: Date,
 });
-PositionSchema.index({ account: 1, chainId: 1, contract: 1, marketId: 1, side: 1 }, { unique: true });
+PositionSchema.index(
+  { account: 1, chainId: 1, contract: 1, marketId: 1, side: 1 },
+  { unique: true },
+);
 
 export interface AppliedExecution {
   key: string;

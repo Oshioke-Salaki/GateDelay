@@ -1,90 +1,49 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import TradePage, { DEMO_TRADE_MARKET_IDS } from "./page";
-import { ToastProvider } from "@/app/components/ToastProvider";
-
-const bridge = vi.hoisted(() => ({
-  isAvailable: false,
-  isConnected: false,
-  isConnecting: false,
-  address: undefined as string | undefined,
-  openConnectKit: () => {},
-  disconnect: () => {},
+import TradePage from "./page";
+import { fetchMarketById, MarketNotFoundError, type Market } from "@/lib/marketApi";
+const bridge = vi.hoisted(() => ({ address: undefined as string | undefined }));
+vi.mock("@/app/components/ConnectKitBridgeContext", () => ({ useConnectKitBridge: () => bridge }));
+vi.mock("@/lib/marketApi", async () => ({
+  ...await vi.importActual<typeof import("@/lib/marketApi")>("@/lib/marketApi"),
+  fetchMarketById: vi.fn(),
 }));
-
-vi.mock("@/app/components/ConnectKitBridgeContext", () => ({
-  useConnectKitBridge: () => bridge,
+vi.mock("@/app/components/trade/TradingInterface", () => ({
+  default: ({ market, userAddress }: { market: { name: string }; userAddress?: string }) => (
+    <div><h1>{market.name}</h1><span>{userAddress ?? "Wallet disconnected"}</span></div>
+  ),
 }));
-
-vi.mock("@/hooks/usePriceUpdates", () => ({
-  useSinglePriceUpdate: () => ({
-    price: undefined,
-    isLoading: false,
-    isConnected: false,
-    connectionStatus: "disconnected",
-    isStale: false,
-  }),
-}));
-
-// StalePriceWarning uses useWebSocketContext which requires a provider.
-// Stub it out so OrderPanel renders cleanly in isolation.
-vi.mock("@/hooks/useStalePriceDetection", () => ({
-  useStalePriceDetection: () => ({ isStale: false, ageSeconds: null, lastTimestamp: null }),
-  STALE_PRICE_THRESHOLD_MS: 30000,
-}));
-
-if (typeof globalThis.ResizeObserver === "undefined") {
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as typeof ResizeObserver;
-}
-
-function renderTrade(id: string) {
-  return render(
-    <ToastProvider>
-      <TradePage params={{ id }} />
-    </ToastProvider>,
-  );
-}
-
-describe("TradePage (`/trade/[id]`)", () => {
-  it("renders the known demo market and order panel without a fake wallet address", () => {
-    bridge.address = undefined;
-    bridge.isConnected = false;
-    renderTrade("market-1");
-
-    expect(screen.getByRole("heading", { name: /AA 1234 - JFK to LAX/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Connect Wallet/i })).toBeInTheDocument();
-    expect(screen.queryByText(/0x1234567890abcdef1234567890abcdef12345678/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/OFFLINE/i)).toBeInTheDocument();
+const market: Market = {
+  id: "market-1", title: "AA 1234 - JFK to LAX", description: "Flight market", category: "flight",
+  status: "open", yesPrice: 0.6, noPrice: 0.4, volume: 100, liquidity: 200, participants: 2,
+  createdAt: "2026-01-01T00:00:00Z", resolvedAt: null, outcome: null,
+};
+beforeEach(() => { vi.clearAllMocks(); bridge.address = undefined; });
+describe("TradePage", () => {
+  it("loads the requested market from the API without inventing a wallet", async () => {
+    vi.mocked(fetchMarketById).mockResolvedValue(market);
+    render(<TradePage params={{ id: market.id }} />);
+    expect(await screen.findByRole("heading", { name: market.title })).toBeInTheDocument();
+    expect(fetchMarketById).toHaveBeenCalledWith(market.id);
+    expect(screen.getByText("Wallet disconnected")).toBeInTheDocument();
   });
-
-  it("passes the connected wallet address into the trading shell", () => {
+  it("passes the connected wallet into the trading shell", async () => {
     bridge.address = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-    bridge.isConnected = true;
-    renderTrade("market-1");
-
-    expect(screen.getByRole("heading", { name: /Your Positions/i })).toBeInTheDocument();
-    expect(screen.queryByText(/0x1234567890abcdef1234567890abcdef12345678/i)).not.toBeInTheDocument();
+    vi.mocked(fetchMarketById).mockResolvedValue(market);
+    render(<TradePage params={{ id: market.id }} />);
+    expect(await screen.findByText(bridge.address)).toBeInTheDocument();
   });
-
-  it("surfaces an unknown market id instead of substituting another row", () => {
-    bridge.address = undefined;
-    renderTrade("does-not-exist");
-
-    expect(screen.getByRole("heading", { name: /Market not found/i })).toBeInTheDocument();
-    expect(screen.getByText(/does-not-exist/)).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(DEMO_TRADE_MARKET_IDS.join(", ")))).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open market-1/i })).toHaveAttribute(
-      "href",
-      "/trade/market-1",
-    );
-    expect(screen.getByRole("link", { name: /Back to Markets/i })).toHaveAttribute(
-      "href",
-      "/dashboard",
-    );
-    expect(screen.queryByRole("heading", { name: /AA 1234/i })).not.toBeInTheDocument();
+  it("shows missing markets without a demo fallback", async () => {
+    vi.mocked(fetchMarketById).mockRejectedValue(new MarketNotFoundError("missing"));
+    render(<TradePage params={{ id: "missing" }} />);
+    expect(await screen.findByRole("heading", { name: "Market not found" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to Markets" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.queryByRole("heading", { name: market.title })).not.toBeInTheDocument();
+  });
+  it("does not render a trading form for a resolved market", async () => {
+    vi.mocked(fetchMarketById).mockResolvedValue({ ...market, status: "resolved" });
+    render(<TradePage params={{ id: market.id }} />);
+    expect(await screen.findByRole("heading", { name: "Market unavailable" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: market.title })).not.toBeInTheDocument();
   });
 });

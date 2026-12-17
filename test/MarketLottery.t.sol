@@ -6,15 +6,23 @@ import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
 
 import {MarketLottery} from "../Contracts/src/MarketLottery.sol";
 
+contract LotteryPrizeToken is ERC20 {
+    constructor() ERC20("Prize", "PRZ") {}
+
+    function mint(address to, uint256 amount) external {
+        _mint(to, amount);
+    }
+}
+
 contract MarketLotteryTest is Test {
     MarketLottery lottery;
-    ERC20 prizeToken;
+    LotteryPrizeToken prizeToken;
 
     address alice = address(0xA11CE);
     address bob = address(0xB0B);
 
     function setUp() public {
-        prizeToken = new ERC20("Prize", "PRZ");
+        prizeToken = new LotteryPrizeToken();
         lottery = new MarketLottery(address(prizeToken));
 
         // Fund lottery with prize tokens

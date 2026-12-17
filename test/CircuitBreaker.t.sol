@@ -56,7 +56,8 @@ contract CircuitBreakerTest is Test {
 
         ) = circuitBreaker.getStatus();
 
-        assertEq(uint256(state), uint256(CircuitBreaker.State.Closed));
+        // A first failure also reaches the configured 50% failure-rate threshold.
+        assertEq(uint256(state), uint256(CircuitBreaker.State.Open));
         assertEq(failures, 1);
         assertEq(successes, 0);
     }
@@ -186,7 +187,7 @@ contract CircuitBreakerTest is Test {
         circuitBreaker.triggerBreak("Initial break");
 
         // Warp time past recovery timeout
-        vm.warp(block.timestamp + 1 hours + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
         // Attempt recovery
         vm.prank(breaker);
@@ -210,7 +211,7 @@ contract CircuitBreakerTest is Test {
         vm.prank(breaker);
         circuitBreaker.triggerBreak("Initial break");
 
-        vm.warp(block.timestamp + 1 hours + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
         vm.prank(breaker);
         circuitBreaker.attemptRecovery();
@@ -397,7 +398,7 @@ contract CircuitBreakerTest is Test {
         vm.prank(breaker);
         circuitBreaker.triggerBreak("Initial break");
 
-        vm.warp(block.timestamp + 30 minutes);
+        vm.warp(vm.getBlockTimestamp() + 30 minutes);
 
         (
             CircuitBreaker.State state,
@@ -453,7 +454,7 @@ contract CircuitBreakerTest is Test {
         vm.prank(breaker);
         circuitBreaker.triggerBreak("Break");
 
-        vm.warp(block.timestamp + 1 hours + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
         vm.prank(breaker);
         circuitBreaker.attemptRecovery();
@@ -484,7 +485,7 @@ contract CircuitBreakerTest is Test {
         vm.prank(breaker);
         circuitBreaker.triggerBreak("Test break");
 
-        vm.warp(block.timestamp + 1 hours + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
         vm.prank(breaker);
         circuitBreaker.attemptRecovery();
@@ -497,7 +498,7 @@ contract CircuitBreakerTest is Test {
         vm.prank(breaker);
         circuitBreaker.triggerBreak("Test break");
 
-        vm.warp(block.timestamp + 1 hours + 1);
+        vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
         vm.prank(breaker);
         circuitBreaker.attemptRecovery();
@@ -536,7 +537,7 @@ contract CircuitBreakerTest is Test {
             circuitBreaker.triggerBreak("Break cycle");
 
             // Wait for recovery
-            vm.warp(block.timestamp + 1 hours + 1);
+            vm.warp(vm.getBlockTimestamp() + 1 hours + 1);
 
             // Attempt recovery
             vm.prank(breaker);

@@ -3,12 +3,7 @@ pragma solidity ^0.8.20;
 
 import {PositionToken} from "./PositionToken.sol";
 import {PredictionMarket} from "./PredictionMarket.sol";
-
-interface IERC20Metadata {
-    function decimals() external view returns (uint8);
-    function transferFrom(address from, address to, uint256 amount) external returns (bool);
-    function approve(address spender, uint256 amount) external returns (bool);
-}
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 /// @notice Minimal interface to the canonical LMSR `MarketMaker` contract.
 interface IMarketMakerCanonical {

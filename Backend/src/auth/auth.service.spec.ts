@@ -57,7 +57,8 @@ describe('AuthService abuse paths', () => {
           SMTP_USER: 'smtp-user',
           SMTP_PASS: 'smtp-pass',
           EMAIL_FROM: 'noreply@test.invalid',
-          GOOGLE_OAUTH_CLIENT_ID: 'test-google-client-id.apps.googleusercontent.com',
+          GOOGLE_OAUTH_CLIENT_ID:
+            'test-google-client-id.apps.googleusercontent.com',
           SOCIAL_LOGIN_PROVIDERS: 'google,twitter',
         };
         return values[key] ?? fallback;
@@ -77,24 +78,44 @@ describe('AuthService abuse paths', () => {
   });
 
   it('rotates one device session without invalidating another device', async () => {
-    const first = await service.register({ email: 'user@example.com', password: validPassword });
-    const second = await service.login({ email: 'user@example.com', password: validPassword });
+    const first = await service.register({
+      email: 'user@example.com',
+      password: validPassword,
+    });
+    const second = await service.login({
+      email: 'user@example.com',
+      password: validPassword,
+    });
     const rotated = await service.refreshTokens(first.refreshToken);
     expect(rotated.sessionId).toBe(first.sessionId);
-    await expect(service.refreshTokens(second.refreshToken)).resolves.toMatchObject({
+    await expect(
+      service.refreshTokens(second.refreshToken),
+    ).resolves.toMatchObject({
       sessionId: second.sessionId,
     });
     const sessions = await service.getUserSessions(first.user.id);
     expect(sessions).toHaveLength(2);
-    expect(sessions.every((session) => !('refreshToken' in session))).toBe(true);
+    expect(sessions.every((session) => !('refreshToken' in session))).toBe(
+      true,
+    );
   });
 
   it('logs out a selected session while keeping other sessions active', async () => {
-    const first = await service.register({ email: 'user@example.com', password: validPassword });
-    const second = await service.login({ email: 'user@example.com', password: validPassword });
+    const first = await service.register({
+      email: 'user@example.com',
+      password: validPassword,
+    });
+    const second = await service.login({
+      email: 'user@example.com',
+      password: validPassword,
+    });
     await service.logout(first.user.id, first.sessionId);
-    await expect(service.refreshTokens(first.refreshToken)).rejects.toBeInstanceOf(UnauthorizedException);
-    await expect(service.refreshTokens(second.refreshToken)).resolves.toMatchObject({ sessionId: second.sessionId });
+    await expect(
+      service.refreshTokens(first.refreshToken),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(
+      service.refreshTokens(second.refreshToken),
+    ).resolves.toMatchObject({ sessionId: second.sessionId });
   });
 
   it('rejects duplicate registration instead of replacing the account', async () => {
@@ -155,7 +176,9 @@ describe('AuthService abuse paths', () => {
       password: validPassword,
     });
     const resetToken = 'test-reset-token';
-    (uuidv4 as jest.Mock).mockReturnValueOnce('reset-record').mockReturnValueOnce(resetToken);
+    (uuidv4 as jest.Mock)
+      .mockReturnValueOnce('reset-record')
+      .mockReturnValueOnce(resetToken);
     await service.forgotPassword({ email: 'user@example.com' });
 
     await expect(
@@ -172,9 +195,13 @@ describe('AuthService abuse paths', () => {
       password: validPassword,
     });
     const resetToken = 'test-expired-reset-token';
-    (uuidv4 as jest.Mock).mockReturnValueOnce('expired-reset-record').mockReturnValueOnce(resetToken);
+    (uuidv4 as jest.Mock)
+      .mockReturnValueOnce('expired-reset-record')
+      .mockReturnValueOnce(resetToken);
     await service.forgotPassword({ email: 'user@example.com' });
-    const resets = (service as unknown as { passwordResets: Map<string, PasswordReset> }).passwordResets;
+    const resets = (
+      service as unknown as { passwordResets: Map<string, PasswordReset> }
+    ).passwordResets;
     const reset = [...resets.values()][0];
     reset.expiresAt = new Date(Date.now() - 1);
 
@@ -260,7 +287,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       const result = await service.socialLogin({
         provider: 'google',
@@ -282,7 +309,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       const result = await service.socialLogin({
         provider: 'google',
@@ -297,7 +324,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       const result = await service.socialLogin({
         provider: 'google',
@@ -312,7 +339,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -327,7 +354,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -342,7 +369,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -353,11 +380,13 @@ describe('AuthService abuse paths', () => {
     });
 
     it('rejects identity token when audience does not match GOOGLE_OAUTH_CLIENT_ID', async () => {
-      const payload = createValidPayload({ aud: 'another-client-id.apps.googleusercontent.com' });
+      const payload = createValidPayload({
+        aud: 'another-client-id.apps.googleusercontent.com',
+      });
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -374,7 +403,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -389,7 +418,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -404,7 +433,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -419,7 +448,7 @@ describe('AuthService abuse paths', () => {
       global.fetch = jest.fn().mockResolvedValue({
         ok: true,
         json: async () => payload,
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -434,7 +463,7 @@ describe('AuthService abuse paths', () => {
         ok: false,
         status: 400,
         statusText: 'Bad Request',
-      } as Response);
+      });
 
       await expect(
         service.socialLogin({
@@ -450,7 +479,9 @@ describe('AuthService abuse paths', () => {
           provider: 'google',
           accessToken: '   ',
         }),
-      ).rejects.toThrow(new UnauthorizedException('Google identity token is required'));
+      ).rejects.toThrow(
+        new UnauthorizedException('Google identity token is required'),
+      );
     });
 
     it('rejects with BadRequestException when GOOGLE_OAUTH_CLIENT_ID is not configured', async () => {
@@ -465,7 +496,9 @@ describe('AuthService abuse paths', () => {
           provider: 'google',
           accessToken: 'some-token',
         }),
-      ).rejects.toThrow(new BadRequestException('Google OAuth is not properly configured'));
+      ).rejects.toThrow(
+        new BadRequestException('Google OAuth is not properly configured'),
+      );
     });
   });
 });

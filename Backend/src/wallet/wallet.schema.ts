@@ -19,4 +19,5 @@ export class WalletOwnership {
   network: string;
 }
 
-export const WalletOwnershipSchema = SchemaFactory.createForClass(WalletOwnership);
+export const WalletOwnershipSchema =
+  SchemaFactory.createForClass(WalletOwnership);

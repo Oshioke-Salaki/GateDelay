@@ -1,4 +1,10 @@
-import { Controller, Get, NotFoundException, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Query,
+} from '@nestjs/common';
 import {
   ApiParam,
   ApiOperation,
@@ -21,7 +27,9 @@ import {
 import { MarketMakerQuoteService } from './market-maker-quote.service';
 import { MarketMakerMetricsService } from './market-maker-metrics.service';
 
-const normalizeArchiveOutcome = (value?: string): 'yes' | 'no' | 'cancelled' => {
+const normalizeArchiveOutcome = (
+  value?: string,
+): 'yes' | 'no' | 'cancelled' => {
   if (!value) return 'cancelled';
   const normalized = value.toLowerCase();
   if (normalized === 'yes') return 'yes';
@@ -113,9 +121,13 @@ export class MarketsController {
     const markets = await this.marketResolver.getAllMarkets();
     const archived = markets
       .filter((market) => !!market)
-      .filter((market) => market.status === 'resolved' || market.status === 'cancelled')
+      .filter(
+        (market) =>
+          market.status === 'resolved' || market.status === 'cancelled',
+      )
       .filter((market) => {
-        if (category && (market.categoryId ?? '').toLowerCase() !== category) return false;
+        if (category && (market.categoryId ?? '').toLowerCase() !== category)
+          return false;
         if (outcome === 'cancelled') {
           if (market.status !== 'cancelled') return false;
         } else if (market.status !== 'resolved') {
@@ -125,7 +137,8 @@ export class MarketsController {
           const outcomeValue = market.outcome?.toString().toLowerCase();
           if (outcomeValue !== outcome) return false;
         }
-        const resolutionTimestamp = market.resolvedAt?.getTime() ?? market.deadline.getTime();
+        const resolutionTimestamp =
+          market.resolvedAt?.getTime() ?? market.deadline.getTime();
         if (fromMs !== undefined && resolutionTimestamp < fromMs) return false;
         if (toMs !== undefined && resolutionTimestamp > toMs) return false;
         return true;
@@ -135,9 +148,14 @@ export class MarketsController {
         title: market.title || market.id,
         description: market.title || 'Archived market',
         category: market.categoryId || 'general',
-        resolvedOutcome: market.status === 'cancelled' ? 'cancelled' : normalizeArchiveOutcome(market.outcome?.toString()),
+        resolvedOutcome:
+          market.status === 'cancelled'
+            ? 'cancelled'
+            : normalizeArchiveOutcome(market.outcome?.toString()),
         resolutionDate: (market.resolvedAt ?? market.deadline).toISOString(),
-        volume: Number((market.totalYesStake ?? 0n) + (market.totalNoStake ?? 0n)),
+        volume: Number(
+          (market.totalYesStake ?? 0n) + (market.totalNoStake ?? 0n),
+        ),
         participants: 0,
         createdAt: new Date(market.deadline).toISOString(),
         endDate: new Date(market.deadline).toISOString(),
@@ -153,7 +171,7 @@ export class MarketsController {
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const pageIndex = Math.min(page, totalPages);
     const start = (pageIndex - 1) * limit;
-    const data = sorted.slice(start, start + limit);
+    const data = archived.slice(start, start + limit);
 
     return {
       success: true,
@@ -199,7 +217,9 @@ export class MarketsController {
         },
         deployment: {
           marketId: market.id,
-          contractName: market.marketAddress ? 'PredictionMarket' : 'MarketMaker',
+          contractName: market.marketAddress
+            ? 'PredictionMarket'
+            : 'MarketMaker',
           contractAddress: market.marketAddress ?? deployment?.address ?? null,
           factoryAddress: market.factoryAddress ?? null,
           creator: market.creator ?? null,
@@ -243,10 +263,7 @@ export class MarketsController {
   })
   @ApiResponse({ status: 200, description: 'MarketMaker quote and identity' })
   @ApiResponse({ status: 404, description: 'Market is not canonically linked' })
-  async getQuote(
-    @Param('id') id: string,
-    @Query() query: MarketQuoteQueryDto,
-  ) {
+  async getQuote(@Param('id') id: string, @Query() query: MarketQuoteQueryDto) {
     const market = await this.marketResolver.getMarket(id);
     if (!market) {
       throw new NotFoundException(`Market ${id} not found`);

@@ -1,7 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { ConfigService } from '@nestjs/config';
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { WalletService } from './wallet.service';
 import { WalletOwnership } from './wallet.schema';
 import { ReplayProtectionService } from '../common/services/replay-protection.service';
@@ -89,7 +93,9 @@ describe('WalletService', () => {
     await service.connectWallet(USER_A, dto);
 
     // findOne must be called with the checksummed form
-    expect(walletModel.findOne).toHaveBeenCalledWith({ address: CHECKSUM_ADDR });
+    expect(walletModel.findOne).toHaveBeenCalledWith({
+      address: CHECKSUM_ADDR,
+    });
   });
 
   it('rejects an invalid address', async () => {
@@ -128,7 +134,9 @@ describe('WalletService', () => {
 
   it('throws ConflictException when wallet is already owned by a different user', async () => {
     walletModel.findOne.mockImplementation(() => ({
-      lean: () => ({ exec: () => Promise.resolve(mockDoc({ userId: USER_B })) }),
+      lean: () => ({
+        exec: () => Promise.resolve(mockDoc({ userId: USER_B })),
+      }),
     }));
 
     const dto = {

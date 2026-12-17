@@ -316,6 +316,10 @@ contract MintingPausableTest is Test {
         vm.prank(pauser);
         token.unpauseMinting("Unpause");
 
+        (, , uint256 lastUnpausedAt) = token.getPauseHistory();
+        assertEq(lastUnpausedAt, token.lastUnpauseTime());
+        assertGt(lastUnpausedAt, 0);
+
         vm.prank(pauser);
         token.pauseMinting("Second pause");
 
@@ -400,7 +404,7 @@ contract MintingPausableTest is Test {
             vm.prank(pauser);
             token.pauseMinting("Pause");
 
-            (, , uint256 pauseCount) = token.getPauseHistory();
+            (uint256 pauseCount, , ) = token.getPauseHistory();
             assertEq(pauseCount, i + 1);
 
             vm.prank(pauser);
@@ -412,7 +416,7 @@ contract MintingPausableTest is Test {
         vm.prank(emergencyPauser);
         token.emergencyPause();
 
-        (, , uint256 pauseCount) = token.getPauseHistory();
+        (uint256 pauseCount, , ) = token.getPauseHistory();
         assertEq(pauseCount, 1);
     }
 

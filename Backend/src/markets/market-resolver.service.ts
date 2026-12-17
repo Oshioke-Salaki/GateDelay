@@ -201,9 +201,7 @@ export class MarketResolverService implements OnModuleInit {
       creationBlockNumber: record.creationBlockNumber,
       creationTransactionHash: record.creationTransactionHash,
       creationLogIndex: record.creationLogIndex,
-      resolutionCriteria: record.resolutionCriteria as
-        | MarketResolutionCriteria
-        | undefined,
+      resolutionCriteria: record.resolutionCriteria,
     };
   }
 
@@ -358,13 +356,19 @@ export class MarketResolverService implements OnModuleInit {
       return undefined;
     }
     const updatedMarket = await this.getMarket(market.id);
-    void this.cacheRefresh.refresh({ type: 'market.updated', marketId: market.id });
+    void this.cacheRefresh.refresh({
+      type: 'market.updated',
+      marketId: market.id,
+    });
     return updatedMarket;
   }
 
   async getMarket(id: string): Promise<Market | undefined> {
     const marketId = /^0x[0-9a-f]{40}$/i.test(id) ? id.toLowerCase() : id;
-    const record = await this.marketModel.findOne({ id: marketId }).lean().exec();
+    const record = await this.marketModel
+      .findOne({ id: marketId })
+      .lean()
+      .exec();
     if (!record) {
       this.markets.delete(marketId);
       return undefined;
@@ -386,7 +390,9 @@ export class MarketResolverService implements OnModuleInit {
    *
    * @param options - `page` / `limit`; both are clamped by `normalizePagination`.
    */
-  async getMarketsPage(options: { page?: number; limit?: number } = {}): Promise<{
+  async getMarketsPage(
+    options: { page?: number; limit?: number } = {},
+  ): Promise<{
     markets: Market[];
     meta: PaginationMeta;
   }> {
@@ -411,7 +417,10 @@ export class MarketResolverService implements OnModuleInit {
     return marketIds.map((id) => byId.get(id)).filter((m): m is Market => !!m);
   }
 
-  async updateMarketCategory(marketId: string, categoryId: string): Promise<void> {
+  async updateMarketCategory(
+    marketId: string,
+    categoryId: string,
+  ): Promise<void> {
     const market = await this.getMarket(marketId);
     if (!market) return;
     const result = await this.marketModel
@@ -528,7 +537,9 @@ export class MarketResolverService implements OnModuleInit {
         )
         .exec();
       if (saved.matchedCount === 0) {
-        throw new Error(`Market ${marketId} changed while resolution was running`);
+        throw new Error(
+          `Market ${marketId} changed while resolution was running`,
+        );
       }
     } catch (err) {
       const rollback = await this.marketModel
@@ -619,7 +630,8 @@ export class MarketResolverService implements OnModuleInit {
         typeof flight.iata === 'string' &&
         flight.iata.toUpperCase() === criteria.flightIata.toUpperCase() &&
         typeof departure.scheduled === 'string' &&
-        Date.parse(departure.scheduled) === Date.parse(criteria.scheduledDeparture)
+        Date.parse(departure.scheduled) ===
+          Date.parse(criteria.scheduledDeparture)
       );
     });
     if (matches.length !== 1) {
@@ -638,7 +650,9 @@ export class MarketResolverService implements OnModuleInit {
       actual?: unknown;
     };
     const status =
-      typeof flight.status === 'string' ? flight.status.toLowerCase() : undefined;
+      typeof flight.status === 'string'
+        ? flight.status.toLowerCase()
+        : undefined;
     const scheduled = departure.scheduled;
     const actual = departure.actual;
     const scheduledMs =

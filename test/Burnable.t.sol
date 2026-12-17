@@ -5,6 +5,7 @@ import "forge-std/Test.sol";
 import "../Contracts/src/Burnable.sol";
 
 contract BurnableTest is Test {
+    bytes32 constant BURNER_ROLE = keccak256("BURNER_ROLE");
     Burnable token;
     address owner = address(0x1);
     address burner = address(0x2);
@@ -294,9 +295,6 @@ contract BurnableTest is Test {
 
         // Grant tokens to accounts
         for (uint256 i = 0; i < numAccounts; ++i) {
-            if (i == 0) {
-                continue;
-            }
             vm.prank(owner);
             token.transfer(accounts[i], amounts[i]);
         }
@@ -322,7 +320,7 @@ contract BurnableTest is Test {
 
         // Grant burner role to another address
         vm.prank(owner);
-        token.grantRole(token.BURNER_ROLE(), burner);
+        token.grantRole(BURNER_ROLE, burner);
 
         // Burner can now burn
         accounts[0] = owner;
@@ -347,9 +345,9 @@ contract BurnableTest is Test {
         );
 
         vm.prank(owner);
-        token.grantRole(token.BURNER_ROLE(), burner);
+        token.grantRole(BURNER_ROLE, burner);
 
-        assertTrue(token.hasRole(token.BURNER_ROLE(), burner));
+        assertTrue(token.hasRole(BURNER_ROLE, burner));
     }
 
     // ============ Query Tests ============
@@ -421,10 +419,10 @@ contract BurnableTest is Test {
         amounts[0] = 100e18;
 
         vm.prank(owner);
-        token.grantRole(token.BURNER_ROLE(), burner);
+        token.grantRole(BURNER_ROLE, burner);
 
         vm.prank(owner);
-        token.grantRole(token.BURNER_ROLE(), other);
+        token.grantRole(BURNER_ROLE, other);
 
         // Both burners can burn
         vm.prank(burner);
@@ -468,11 +466,11 @@ contract BurnableTest is Test {
     }
 
     function test_roleManagement_grantAndRevoke() public {
-        assertFalse(token.hasRole(token.BURNER_ROLE(), user));
+        assertFalse(token.hasRole(BURNER_ROLE, user));
 
         vm.prank(owner);
-        token.grantRole(token.BURNER_ROLE(), user);
-        assertTrue(token.hasRole(token.BURNER_ROLE(), user));
+        token.grantRole(BURNER_ROLE, user);
+        assertTrue(token.hasRole(BURNER_ROLE, user));
 
         address[] memory accounts = new address[](1);
         accounts[0] = owner;
@@ -484,8 +482,8 @@ contract BurnableTest is Test {
         token.batchBurn(accounts, amounts);
 
         vm.prank(owner);
-        token.revokeRole(token.BURNER_ROLE(), user);
-        assertFalse(token.hasRole(token.BURNER_ROLE(), user));
+        token.revokeRole(BURNER_ROLE, user);
+        assertFalse(token.hasRole(BURNER_ROLE, user));
 
         vm.prank(user);
         vm.expectRevert();

@@ -56,17 +56,15 @@ contract DeployCircuitBreaker is Script {
     }
 
     function _writeArtifact(CircuitBreaker cb, address admin) internal {
-        string memory json = string.concat(
-            '{"contractName":"CircuitBreaker"',
-            ',"address":"',              vm.toString(address(cb)), '"',
-            ',"admin":"',                vm.toString(admin),       '"',
-            ',"chainId":',               vm.toString(block.chainid),
-            ',"failureThreshold":',      vm.toString(cb.failureThreshold()),
-            ',"failureRateThreshold":', vm.toString(cb.failureRateThreshold()),
-            ',"recoveryTimeout":',       vm.toString(cb.recoveryTimeout()),
-            ',"healthCheckWindow":',     vm.toString(cb.healthCheckWindow()),
-            '}'
-        );
+        string memory json = '{"contractName":"CircuitBreaker"';
+        json = string.concat(json, ',"address":"',              vm.toString(address(cb)), '"');
+        json = string.concat(json, ',"admin":"',                vm.toString(admin),       '"');
+        json = string.concat(json, ',"chainId":',               vm.toString(block.chainid));
+        json = string.concat(json, ',"failureThreshold":',      vm.toString(cb.failureThreshold()));
+        json = string.concat(json, ',"failureRateThreshold":', vm.toString(cb.failureRateThreshold()));
+        json = string.concat(json, ',"recoveryTimeout":',       vm.toString(cb.recoveryTimeout()));
+        json = string.concat(json, ',"healthCheckWindow":',     vm.toString(cb.healthCheckWindow()));
+        json = string.concat(json, '}');
         string memory path = string.concat(
             "deployments/",
             vm.toString(block.chainid),
@@ -92,41 +90,53 @@ contract DeployCircuitBreaker is Script {
 ///         CB_REVOKE_DEPLOYER_BREAKER / CB_REVOKE_DEPLOYER_MONITOR to "true" to
 ///         hand those operational roles exclusively to the specified service accounts.
 contract DeployCircuitBreakerWithSetup is Script {
+    struct Setup {
+        address breakerAccount;
+        address monitorAccount;
+        bool revokeDeployerBreaker;
+        bool revokeDeployerMonitor;
+        uint256 failureThreshold;
+        uint256 failureRateThreshold;
+        uint256 recoveryTimeout;
+        uint256 healthCheckWindow;
+    }
     function run() external returns (CircuitBreaker circuitBreaker) {
         uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
         address deployer = vm.addr(deployerPrivateKey);
 
+        Setup memory setup;
+
         // ── Role delegation config ────────────────────────────────────────────
-        address breakerAccount = vm.envOr("CB_BREAKER_ADDRESS", address(0));
-        address monitorAccount = vm.envOr("CB_MONITOR_ADDRESS", address(0));
-        bool revokeDeployerBreaker = vm.envOr("CB_REVOKE_DEPLOYER_BREAKER", false);
-        bool revokeDeployerMonitor = vm.envOr("CB_REVOKE_DEPLOYER_MONITOR", false);
+        setup.breakerAccount = vm.envOr("CB_BREAKER_ADDRESS", address(0));
+        setup.monitorAccount = vm.envOr("CB_MONITOR_ADDRESS", address(0));
+        setup.revokeDeployerBreaker = vm.envOr("CB_REVOKE_DEPLOYER_BREAKER", false);
+        setup.revokeDeployerMonitor = vm.envOr("CB_REVOKE_DEPLOYER_MONITOR", false);
 
         // ── Configuration tuning ─────────────────────────────────────────────
         // Defaults mirror the CircuitBreaker constructor defaults.
-        uint256 failureThreshold     = vm.envOr("CB_FAILURE_THRESHOLD",      uint256(5));
-        uint256 failureRateThreshold = vm.envOr("CB_FAILURE_RATE_THRESHOLD",  uint256(50));
-        uint256 recoveryTimeout      = vm.envOr("CB_RECOVERY_TIMEOUT",        uint256(1 hours));
-        uint256 healthCheckWindow    = vm.envOr("CB_HEALTH_CHECK_WINDOW",     uint256(24 hours));
+        setup.failureThreshold = vm.envOr("CB_FAILURE_THRESHOLD",      uint256(5));
+        setup.failureRateThreshold = vm.envOr("CB_FAILURE_RATE_THRESHOLD",  uint256(50));
+        setup.recoveryTimeout = vm.envOr("CB_RECOVERY_TIMEOUT",        uint256(1 hours));
+        setup.healthCheckWindow = vm.envOr("CB_HEALTH_CHECK_WINDOW",     uint256(24 hours));
 
         // ── Input validation (pre-flight) ────────────────────────────────────
-        require(failureThreshold > 0,
+        require(setup.failureThreshold > 0,
             "DeployCircuitBreaker: CB_FAILURE_THRESHOLD must be > 0");
-        require(failureRateThreshold > 0 && failureRateThreshold <= 100,
+        require(setup.failureRateThreshold > 0 && setup.failureRateThreshold <= 100,
             "DeployCircuitBreaker: CB_FAILURE_RATE_THRESHOLD must be 1-100");
-        require(recoveryTimeout > 0,
+        require(setup.recoveryTimeout > 0,
             "DeployCircuitBreaker: CB_RECOVERY_TIMEOUT must be > 0");
-        require(healthCheckWindow > 0,
+        require(setup.healthCheckWindow > 0,
             "DeployCircuitBreaker: CB_HEALTH_CHECK_WINDOW must be > 0");
 
         // Revoking the deployer's operational role only makes sense when a
         // dedicated account is also being granted that role.
         require(
-            !revokeDeployerBreaker || breakerAccount != address(0),
+            !setup.revokeDeployerBreaker || setup.breakerAccount != address(0),
             "DeployCircuitBreaker: cannot revoke deployer BREAKER_ROLE without CB_BREAKER_ADDRESS"
         );
         require(
-            !revokeDeployerMonitor || monitorAccount != address(0),
+            !setup.revokeDeployerMonitor || setup.monitorAccount != address(0),
             "DeployCircuitBreaker: cannot revoke deployer MONITOR_ROLE without CB_MONITOR_ADDRESS"
         );
 
@@ -136,34 +146,34 @@ contract DeployCircuitBreakerWithSetup is Script {
         circuitBreaker = new CircuitBreaker();
 
         // Delegate BREAKER_ROLE
-        if (breakerAccount != address(0)) {
-            circuitBreaker.grantBreakerRole(breakerAccount);
+        if (setup.breakerAccount != address(0)) {
+            circuitBreaker.grantBreakerRole(setup.breakerAccount);
         }
-        if (revokeDeployerBreaker) {
+        if (setup.revokeDeployerBreaker) {
             circuitBreaker.revokeBreakerRole(deployer);
         }
 
         // Delegate MONITOR_ROLE
-        if (monitorAccount != address(0)) {
-            circuitBreaker.grantMonitorRole(monitorAccount);
+        if (setup.monitorAccount != address(0)) {
+            circuitBreaker.grantMonitorRole(setup.monitorAccount);
         }
-        if (revokeDeployerMonitor) {
+        if (setup.revokeDeployerMonitor) {
             circuitBreaker.revokeMonitorRole(deployer);
         }
 
         // Tune configuration — only call setters when the value differs from
         // the constructor default to avoid unnecessary gas + events.
-        if (failureThreshold != 5) {
-            circuitBreaker.setFailureThreshold(failureThreshold);
+        if (setup.failureThreshold != 5) {
+            circuitBreaker.setFailureThreshold(setup.failureThreshold);
         }
-        if (failureRateThreshold != 50) {
-            circuitBreaker.setFailureRateThreshold(failureRateThreshold);
+        if (setup.failureRateThreshold != 50) {
+            circuitBreaker.setFailureRateThreshold(setup.failureRateThreshold);
         }
-        if (recoveryTimeout != 1 hours) {
-            circuitBreaker.setRecoveryTimeout(recoveryTimeout);
+        if (setup.recoveryTimeout != 1 hours) {
+            circuitBreaker.setRecoveryTimeout(setup.recoveryTimeout);
         }
-        if (healthCheckWindow != 24 hours) {
-            circuitBreaker.setHealthCheckWindow(healthCheckWindow);
+        if (setup.healthCheckWindow != 24 hours) {
+            circuitBreaker.setHealthCheckWindow(setup.healthCheckWindow);
         }
 
         vm.stopBroadcast();
@@ -174,15 +184,15 @@ contract DeployCircuitBreakerWithSetup is Script {
         console.log("Admin                    :", deployer);
         console.log("Chain ID                 :", block.chainid);
 
-        if (breakerAccount != address(0)) {
-            console.log("Breaker account          :", breakerAccount);
+        if (setup.breakerAccount != address(0)) {
+            console.log("Breaker account          :", setup.breakerAccount);
         }
-        console.log("Deployer keeps BREAKER   :", !revokeDeployerBreaker);
+        console.log("Deployer keeps BREAKER   :", !setup.revokeDeployerBreaker);
 
-        if (monitorAccount != address(0)) {
-            console.log("Monitor account          :", monitorAccount);
+        if (setup.monitorAccount != address(0)) {
+            console.log("Monitor account          :", setup.monitorAccount);
         }
-        console.log("Deployer keeps MONITOR   :", !revokeDeployerMonitor);
+        console.log("Deployer keeps MONITOR   :", !setup.revokeDeployerMonitor);
 
         console.log("Failure threshold        :", circuitBreaker.failureThreshold());
         console.log("Failure rate threshold % :", circuitBreaker.failureRateThreshold());
@@ -190,28 +200,26 @@ contract DeployCircuitBreakerWithSetup is Script {
         console.log("Health check window (s)  :", circuitBreaker.healthCheckWindow());
 
         // ── Artifact ──────────────────────────────────────────────────────────
-        string memory breakerJson = breakerAccount == address(0)
+        string memory breakerJson = setup.breakerAccount == address(0)
             ? "null"
-            : string.concat('"', vm.toString(breakerAccount), '"');
-        string memory monitorJson = monitorAccount == address(0)
+            : string.concat('"', vm.toString(setup.breakerAccount), '"');
+        string memory monitorJson = setup.monitorAccount == address(0)
             ? "null"
-            : string.concat('"', vm.toString(monitorAccount), '"');
+            : string.concat('"', vm.toString(setup.monitorAccount), '"');
 
-        string memory json = string.concat(
-            '{"contractName":"CircuitBreaker"',
-            ',"address":"',               vm.toString(address(circuitBreaker)), '"',
-            ',"admin":"',                 vm.toString(deployer),                '"',
-            ',"chainId":',                vm.toString(block.chainid),
-            ',"breakerAccount":',         breakerJson,
-            ',"monitorAccount":',         monitorJson,
-            ',"deployerKeepsBreaker":',   revokeDeployerBreaker ? "false" : "true",
-            ',"deployerKeepsMonitor":',   revokeDeployerMonitor ? "false" : "true",
-            ',"failureThreshold":',       vm.toString(circuitBreaker.failureThreshold()),
-            ',"failureRateThreshold":',  vm.toString(circuitBreaker.failureRateThreshold()),
-            ',"recoveryTimeout":',        vm.toString(circuitBreaker.recoveryTimeout()),
-            ',"healthCheckWindow":',      vm.toString(circuitBreaker.healthCheckWindow()),
-            '}'
-        );
+        string memory json = '{"contractName":"CircuitBreaker"';
+        json = string.concat(json, ',"address":"',               vm.toString(address(circuitBreaker)), '"');
+        json = string.concat(json, ',"admin":"',                 vm.toString(deployer),                '"');
+        json = string.concat(json, ',"chainId":',                vm.toString(block.chainid));
+        json = string.concat(json, ',"breakerAccount":',         breakerJson);
+        json = string.concat(json, ',"monitorAccount":',         monitorJson);
+        json = string.concat(json, ',"deployerKeepsBreaker":',   setup.revokeDeployerBreaker ? "false" : "true");
+        json = string.concat(json, ',"deployerKeepsMonitor":',   setup.revokeDeployerMonitor ? "false" : "true");
+        json = string.concat(json, ',"failureThreshold":',       vm.toString(circuitBreaker.failureThreshold()));
+        json = string.concat(json, ',"failureRateThreshold":',  vm.toString(circuitBreaker.failureRateThreshold()));
+        json = string.concat(json, ',"recoveryTimeout":',        vm.toString(circuitBreaker.recoveryTimeout()));
+        json = string.concat(json, ',"healthCheckWindow":',      vm.toString(circuitBreaker.healthCheckWindow()));
+        json = string.concat(json, '}');
         string memory path = string.concat(
             "deployments/",
             vm.toString(block.chainid),

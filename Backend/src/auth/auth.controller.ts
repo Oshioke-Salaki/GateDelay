@@ -47,11 +47,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  login(
-    @Body() dto: LoginDto,
-    @Headers() headers: any,
-    @Ip() ip: string,
-  ) {
+  login(@Body() dto: LoginDto, @Headers() headers: any, @Ip() ip: string) {
     return this.authService.login(dto, this.extractDeviceInfo(headers, ip));
   }
 
@@ -62,7 +58,10 @@ export class AuthController {
     @Headers() headers: any,
     @Ip() ip: string,
   ) {
-    return this.authService.socialLogin(dto, this.extractDeviceInfo(headers, ip));
+    return this.authService.socialLogin(
+      dto,
+      this.extractDeviceInfo(headers, ip),
+    );
   }
 
   @Post('forgot-password')

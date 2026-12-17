@@ -27,6 +27,7 @@ contract UpgradeAuthorizationFuzz is Test {
         bytes memory initData = abi.encodeCall(implementation.initialize, ());
         ERC1967Proxy proxyContract = new ERC1967Proxy(address(implementation), initData);
         proxy = UpgradeableMarket(address(proxyContract));
+        assertEq(proxy.owner(), owner);
     }
 
     /// @notice Fuzz test: Upgrade authorization with non-owner
@@ -64,7 +65,7 @@ contract UpgradeAuthorizationFuzz is Test {
         uint256 versionBefore = proxy.getVersion();
         address[] memory historyBefore = proxy.getUpgradeHistory();
         
-        vm.warp(block.timestamp + upgradeDelay);
+        vm.warp(vm.getBlockTimestamp() + upgradeDelay);
         
         UpgradeableMarket newImpl = new UpgradeableMarket();
         proxy.upgradeToAndCall(address(newImpl), "");
@@ -152,28 +153,28 @@ contract UpgradeAuthorizationFuzz is Test {
         delay2 = bound(delay2, 0, 30 days);
         delay3 = bound(delay3, 0, 30 days);
 
-        uint256 startTime = block.timestamp;
+        uint256 startTime = vm.getBlockTimestamp();
 
         // First upgrade
         vm.warp(startTime + delay1);
         UpgradeableMarket impl1 = new UpgradeableMarket();
         proxy.upgradeToAndCall(address(impl1), "");
         uint256 ts1 = proxy.getUpgradeTimestamp(address(impl1));
-        assertEq(ts1, block.timestamp, "Timestamp should match");
+        assertEq(ts1, vm.getBlockTimestamp(), "Timestamp should match");
 
         // Second upgrade
         vm.warp(startTime + delay1 + delay2);
         UpgradeableMarket impl2 = new UpgradeableMarket();
         proxy.upgradeToAndCall(address(impl2), "");
         uint256 ts2 = proxy.getUpgradeTimestamp(address(impl2));
-        assertEq(ts2, block.timestamp, "Timestamp should match");
+        assertEq(ts2, vm.getBlockTimestamp(), "Timestamp should match");
 
         // Third upgrade
         vm.warp(startTime + delay1 + delay2 + delay3);
         UpgradeableMarket impl3 = new UpgradeableMarket();
         proxy.upgradeToAndCall(address(impl3), "");
         uint256 ts3 = proxy.getUpgradeTimestamp(address(impl3));
-        assertEq(ts3, block.timestamp, "Timestamp should match");
+        assertEq(ts3, vm.getBlockTimestamp(), "Timestamp should match");
 
         // Verify ordering
         assertLe(ts1, ts2, "Timestamps should be ordered");
@@ -231,7 +232,7 @@ contract UpgradeAuthorizationFuzz is Test {
         lockDelay = bound(lockDelay, 0, 30 days);
         unlockDelay = bound(unlockDelay, 1, 30 days);
 
-        uint256 startTime = block.timestamp;
+        uint256 startTime = vm.getBlockTimestamp();
 
         // Wait and lock
         vm.warp(startTime + lockDelay);

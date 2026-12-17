@@ -209,14 +209,19 @@ async function bootstrap() {
               'application/json': {
                 schema: {
                   oneOf: [
-                    { type: 'array', items: { $ref: '#/components/schemas/ArchivedMarket' } },
+                    {
+                      type: 'array',
+                      items: { $ref: '#/components/schemas/ArchivedMarket' },
+                    },
                     {
                       type: 'object',
                       properties: {
                         success: { type: 'boolean' },
                         data: {
                           type: 'array',
-                          items: { $ref: '#/components/schemas/ArchivedMarket' },
+                          items: {
+                            $ref: '#/components/schemas/ArchivedMarket',
+                          },
                         },
                         meta: {
                           type: 'object',
@@ -246,7 +251,16 @@ async function bootstrap() {
 
   const archivedMarketSchema = {
     type: 'object',
-    required: ['id', 'title', 'description', 'category', 'resolvedOutcome', 'resolutionDate', 'volume', 'participants'],
+    required: [
+      'id',
+      'title',
+      'description',
+      'category',
+      'resolvedOutcome',
+      'resolutionDate',
+      'volume',
+      'participants',
+    ],
     properties: {
       id: { type: 'string', example: 'mkt_01' },
       title: { type: 'string', example: 'BTC / USD' },
@@ -263,12 +277,15 @@ async function bootstrap() {
   };
 
   if (!document.components) {
-    document.components = {} as Record<string, unknown>;
+    document.components = {};
   }
   document.components = {
     ...document.components,
-    schemas: { ...(document.components as any).schemas, ArchivedMarket: archivedMarketSchema },
-  } as any;
+    schemas: {
+      ...(document.components as any).schemas,
+      ArchivedMarket: archivedMarketSchema,
+    },
+  };
 
   SwaggerModule.setup('api/docs', app, document);
 

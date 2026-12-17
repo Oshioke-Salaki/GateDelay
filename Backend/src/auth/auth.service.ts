@@ -105,7 +105,9 @@ export class AuthService {
     const userId = this.usersByEmail.get(normalizeEmail(dto.email));
 
     // Always return the same response to prevent email enumeration
-    const standardResponse = { message: 'If the email exists, a reset link was sent' };
+    const standardResponse = {
+      message: 'If the email exists, a reset link was sent',
+    };
 
     if (!userId) {
       return standardResponse;
@@ -271,7 +273,7 @@ export class AuthService {
 
     return {
       message: 'All sessions logged out successfully',
-      sessionsTerminated: userSessions.length
+      sessionsTerminated: userSessions.length,
     };
   }
 
@@ -281,23 +283,35 @@ export class AuthService {
       .sort((a, b) => b.lastUsedAt.getTime() - a.lastUsedAt.getTime());
   }
 
-  private generateTokens(user: User, deviceInfo?: DeviceInfoDto, existingSessionId?: string) {
+  private generateTokens(
+    user: User,
+    deviceInfo?: DeviceInfoDto,
+    existingSessionId?: string,
+  ) {
     const jti = crypto.randomBytes(32).toString('hex');
     const payload = { sub: user.id, email: user.email };
     const accessToken = this.jwtService.sign(payload);
-    const refreshToken = this.jwtService.sign({ ...payload, jti }, {
-      secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
-      expiresIn: this.configService.get<string>(
-        'JWT_REFRESH_EXPIRES_IN',
-        '7d',
-      ) as any,
-    });
+    const refreshToken = this.jwtService.sign(
+      { ...payload, jti },
+      {
+        secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
+        expiresIn: this.configService.get<string>(
+          'JWT_REFRESH_EXPIRES_IN',
+          '7d',
+        ) as any,
+      },
+    );
 
     const sessionId = existingSessionId || uuidv4();
-    const expiresIn = this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d');
+    const expiresIn = this.configService.get<string>(
+      'JWT_REFRESH_EXPIRES_IN',
+      '7d',
+    );
     const expiresMs = this.parseExpiry(expiresIn);
 
-    const existingSession = existingSessionId ? this.sessions.get(existingSessionId) : undefined;
+    const existingSession = existingSessionId
+      ? this.sessions.get(existingSessionId)
+      : undefined;
     const session: Session = {
       id: sessionId,
       userId: user.id,
@@ -342,11 +356,16 @@ export class AuthService {
     const unit = match[2];
 
     switch (unit) {
-      case 's': return value * 1000;
-      case 'm': return value * 60 * 1000;
-      case 'h': return value * 60 * 60 * 1000;
-      case 'd': return value * 24 * 60 * 60 * 1000;
-      default: return 7 * 24 * 60 * 60 * 1000;
+      case 's':
+        return value * 1000;
+      case 'm':
+        return value * 60 * 1000;
+      case 'h':
+        return value * 60 * 60 * 1000;
+      case 'd':
+        return value * 24 * 60 * 60 * 1000;
+      default:
+        return 7 * 24 * 60 * 60 * 1000;
     }
   }
 
@@ -355,98 +374,103 @@ export class AuthService {
   }
 
   private startSessionCleanup(): void {
-    setInterval(() => {
-    const now = new Date();
-    for (const [sessionId, session] of this.sessions.entries()) {
-      if (session.expiresAt < now) {
-        this.sessions.delete(sessionId);
-      }
-    }
-  }, 60 * 60 * 1000); // Run every hour
-}
+    setInterval(
+      () => {
+        const now = new Date();
+        for (const [sessionId, session] of this.sessions.entries()) {
+          if (session.expiresAt < now) {
+            this.sessions.delete(sessionId);
+          }
+        }
+      },
+      60 * 60 * 1000,
+    ); // Run every hour
+  }
 
   private startResetOutboxProcessor(): void {
-  setInterval(() => {
-  this.processResetOutbox();
-}, 10_000); // Process every 10 seconds
+    setInterval(() => {
+      this.processResetOutbox();
+    }, 10_000); // Process every 10 seconds
   }
 
-  private async processResetOutbox(): Promise < void> {
-  const pending = Array.from(this.resetOutbox.values()).filter(
-    (entry) => entry.status === 'pending' && entry.attempts < 3,
-  );
+  private async processResetOutbox(): Promise<void> {
+    const pending = Array.from(this.resetOutbox.values()).filter(
+      (entry) => entry.status === 'pending' && entry.attempts < 3,
+    );
 
-  for(const entry of pending) {
-    try {
-      const passwordReset = this.passwordResets.get(entry.tokenHash);
-      if (!passwordReset) {
-        entry.status = 'failed';
-        entry.error = 'Password reset record not found';
-        continue;
-      }
+    for (const entry of pending) {
+      try {
+        const passwordReset = this.passwordResets.get(entry.tokenHash);
+        if (!passwordReset) {
+          entry.status = 'failed';
+          entry.error = 'Password reset record not found';
+          continue;
+        }
 
-      // Check if expired
-      if (passwordReset.expiresAt < new Date()) {
-        entry.status = 'expired';
-        continue;
-      }
+        // Check if expired
+        if (passwordReset.expiresAt < new Date()) {
+          entry.status = 'expired';
+          continue;
+        }
 
-      // Reconstruct the token (in real implementation, store encrypted)
-      // For now, we'll need to pass raw token during creation
-      // This is a limitation of the demo - in production, use encrypted storage
+        // Reconstruct the token (in real implementation, store encrypted)
+        // For now, we'll need to pass raw token during creation
+        // This is a limitation of the demo - in production, use encrypted storage
 
-      entry.attempts++;
-      entry.lastAttemptAt = new Date();
+        entry.attempts++;
+        entry.lastAttemptAt = new Date();
 
-      // Note: In production, store encrypted token in outbox or use a token ID
-      // For this demo, we'll skip actual email sending in background processor
-      // and rely on synchronous sending with retry logic
+        // Note: In production, store encrypted token in outbox or use a token ID
+        // For this demo, we'll skip actual email sending in background processor
+        // and rely on synchronous sending with retry logic
 
-      entry.status = 'sent';
-      entry.sentAt = new Date();
+        entry.status = 'sent';
+        entry.sentAt = new Date();
 
-      this.logger.log(`Reset email processed for ${entry.email}`);
-    } catch (error) {
-      entry.attempts++;
-      entry.lastAttemptAt = new Date();
-      entry.error = error instanceof Error ? error.message : 'Unknown error';
+        this.logger.log(`Reset email processed for ${entry.email}`);
+      } catch (error) {
+        entry.attempts++;
+        entry.lastAttemptAt = new Date();
+        entry.error = error instanceof Error ? error.message : 'Unknown error';
 
-      if (entry.attempts >= 3) {
-        entry.status = 'failed';
-        this.logger.error(`Failed to send reset email to ${entry.email} after 3 attempts`);
+        if (entry.attempts >= 3) {
+          entry.status = 'failed';
+          this.logger.error(
+            `Failed to send reset email to ${entry.email} after 3 attempts`,
+          );
+        }
       }
     }
   }
-}
 
   private async verifySocialToken(
-  provider: string,
-  accessToken: string,
-): Promise < { id: string; email: string; name: string } > {
-  const enabledProviders = this.configService
-    .get<string>('SOCIAL_LOGIN_PROVIDERS', '')
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
+    provider: string,
+    accessToken: string,
+  ): Promise<{ id: string; email: string; name: string }> {
+    const enabledProviders = this.configService
+      .get<string>('SOCIAL_LOGIN_PROVIDERS', '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
 
-  // BE-004: Check if provider is enabled
-  if(!enabledProviders.includes(provider)) {
-  throw new BadRequestException(
-    `Social login via ${provider} is not enabled`,
-  );
-}
+    // BE-004: Check if provider is enabled
+    if (!enabledProviders.includes(provider)) {
+      throw new BadRequestException(
+        `Social login via ${provider} is not enabled`,
+      );
+    }
 
-// BE-004: Implement provider-specific verification
-switch (provider) {
-  case 'google':
-    return await this.verifyGoogleToken(accessToken);
-  case 'twitter':
-    return await this.verifyTwitterToken(accessToken);
-  default:
-    throw new BadRequestException(
-      `Social login via ${provider} not yet configured`,
-    );
-}
+    // BE-004: Implement provider-specific verification
+    switch (provider) {
+      case 'google':
+        return await this.verifyGoogleToken(accessToken);
+      case 'twitter':
+        return await this.verifyTwitterToken(accessToken);
+      default:
+        throw new BadRequestException(
+          `Social login via ${provider} not yet configured`,
+        );
+    }
   }
 
   /**
@@ -465,9 +489,7 @@ switch (provider) {
       'GOOGLE_OAUTH_CLIENT_ID',
     );
     if (!googleClientId) {
-      throw new BadRequestException(
-        'Google OAuth is not properly configured',
-      );
+      throw new BadRequestException('Google OAuth is not properly configured');
     }
 
     try {
@@ -483,20 +505,35 @@ switch (provider) {
 
       // 1. Strict Issuer Validation:
       // Google OIDC identity tokens must be issued by accounts.google.com or https://accounts.google.com
-      const validIssuers = ['https://accounts.google.com', 'accounts.google.com'];
-      if (!payload.iss || typeof payload.iss !== 'string' || !validIssuers.includes(payload.iss)) {
+      const validIssuers = [
+        'https://accounts.google.com',
+        'accounts.google.com',
+      ];
+      if (
+        !payload.iss ||
+        typeof payload.iss !== 'string' ||
+        !validIssuers.includes(payload.iss)
+      ) {
         throw new UnauthorizedException('Invalid token issuer');
       }
 
       // 2. Strict Audience Validation:
       // aud must strictly match the configured Google OAuth client ID
-      if (!payload.aud || typeof payload.aud !== 'string' || payload.aud !== googleClientId) {
+      if (
+        !payload.aud ||
+        typeof payload.aud !== 'string' ||
+        payload.aud !== googleClientId
+      ) {
         throw new UnauthorizedException('Invalid audience');
       }
 
       // 3. Strict Subject Validation:
       // sub is the unique Google user identifier and must be a non-empty string
-      if (!payload.sub || typeof payload.sub !== 'string' || !payload.sub.trim()) {
+      if (
+        !payload.sub ||
+        typeof payload.sub !== 'string' ||
+        !payload.sub.trim()
+      ) {
         throw new UnauthorizedException('Invalid token subject');
       }
 
@@ -516,16 +553,23 @@ switch (provider) {
         throw new UnauthorizedException('Email not verified');
       }
 
-      if (!payload.email || typeof payload.email !== 'string' || !payload.email.trim()) {
+      if (
+        !payload.email ||
+        typeof payload.email !== 'string' ||
+        !payload.email.trim()
+      ) {
         throw new UnauthorizedException('Invalid token email');
       }
 
       return {
         id: payload.sub.trim(),
         email: payload.email.trim(),
-        name: (payload.name && typeof payload.name === 'string' && payload.name.trim())
-          ? payload.name.trim()
-          : payload.email.trim(),
+        name:
+          payload.name &&
+          typeof payload.name === 'string' &&
+          payload.name.trim()
+            ? payload.name.trim()
+            : payload.email.trim(),
       };
     } catch (error) {
       if (
@@ -543,50 +587,51 @@ switch (provider) {
    * Checks issuer, audience, and expiry
    */
   private async verifyTwitterToken(
-  token: string,
-): Promise < { id: string; email: string; name: string } > {
-  const twitterClientId = this.configService.get<string>(
-    'TWITTER_OAUTH_CLIENT_ID',
-  );
-  if(!twitterClientId) {
-    throw new BadRequestException(
-      'Twitter OAuth is not properly configured',
+    token: string,
+  ): Promise<{ id: string; email: string; name: string }> {
+    const twitterClientId = this.configService.get<string>(
+      'TWITTER_OAUTH_CLIENT_ID',
     );
-  }
+    if (!twitterClientId) {
+      throw new BadRequestException('Twitter OAuth is not properly configured');
+    }
 
     try {
-    // In production, use Twitter API v2 to verify token
-    // const response = await fetch('https://api.twitter.com/2/users/me', {
-    //   headers: { Authorization: `Bearer ${token}` },
-    // });
+      // In production, use Twitter API v2 to verify token
+      // const response = await fetch('https://api.twitter.com/2/users/me', {
+      //   headers: { Authorization: `Bearer ${token}` },
+      // });
 
-    // Placeholder for demonstration
-    throw new BadRequestException(
-      'Twitter OAuth verification not yet implemented',
-    );
-  } catch(error) {
-    if (error instanceof UnauthorizedException || error instanceof BadRequestException) {
-      throw error;
+      // Placeholder for demonstration
+      throw new BadRequestException(
+        'Twitter OAuth verification not yet implemented',
+      );
+    } catch (error) {
+      if (
+        error instanceof UnauthorizedException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+      throw new UnauthorizedException('Failed to verify Twitter token');
     }
-    throw new UnauthorizedException('Failed to verify Twitter token');
   }
-}
 
   private async sendResetEmail(email: string, token: string) {
-  const transporter = nodemailer.createTransport({
-    host: this.configService.get('SMTP_HOST'),
-    port: this.configService.get<number>('SMTP_PORT'),
-    auth: {
-      user: this.configService.get('SMTP_USER'),
-      pass: this.configService.get('SMTP_PASS'),
-    },
-  });
-  const resetUrl = `${this.configService.get('FRONTEND_URL', 'http://localhost:3001')}/reset-password?token=${token}`;
-  await transporter.sendMail({
-    from: this.configService.get('EMAIL_FROM', 'noreply@gatedelay.com'),
-    to: email,
-    subject: 'GateDelay - Password Reset',
-    html: `<p>Click <a href="${resetUrl}">here</a> to reset your password. Link expires in 1 hour.</p>`,
-  });
-}
+    const transporter = nodemailer.createTransport({
+      host: this.configService.get('SMTP_HOST'),
+      port: this.configService.get<number>('SMTP_PORT'),
+      auth: {
+        user: this.configService.get('SMTP_USER'),
+        pass: this.configService.get('SMTP_PASS'),
+      },
+    });
+    const resetUrl = `${this.configService.get('FRONTEND_URL', 'http://localhost:3001')}/reset-password?token=${token}`;
+    await transporter.sendMail({
+      from: this.configService.get('EMAIL_FROM', 'noreply@gatedelay.com'),
+      to: email,
+      subject: 'GateDelay - Password Reset',
+      html: `<p>Click <a href="${resetUrl}">here</a> to reset your password. Link expires in 1 hour.</p>`,
+    });
+  }
 }

@@ -29,28 +29,14 @@ library LMSR {
         uint256 b,
         uint256 i
     ) internal pure returns (uint256) {
-        // p_i = exp(q_i / b) / sum_j exp(q_j / b)
-        // Use log-sum-exp trick for numerical stability:
-        // p_i = exp(q_i/b - max) / sum_j exp(q_j/b - max)
-        uint256 len = q.length;
-        
-        // Find max(q_j / b) to shift and prevent overflow
-        uint256 maxQOverB = 0;
-        for (uint256 j = 0; j < len; j++) {
-            uint256 qOverB = wadDiv(q[j], b);
-            if (qOverB > maxQOverB) maxQOverB = qOverB;
+        uint256 sumExp;
+        uint256 outcomeExp;
+        for (uint256 j; j < q.length; ++j) {
+            uint256 exponential = expWad(wadDiv(q[j], b));
+            sumExp += exponential;
+            if (j == i) outcomeExp = exponential;
         }
-        
-        // Compute shifted exponentials and their sum
-        uint256[] memory exps = new uint256[](len);
-        uint256 sumExp = 0;
-        for (uint256 j = 0; j < len; j++) {
-            uint256 qOverB = wadDiv(q[j], b);
-            uint256 shifted = qOverB >= maxQOverB ? qOverB - maxQOverB : 0;
-            exps[j] = expWad(shifted);
-            sumExp += exps[j];
-        }
-        return wadDiv(exps[i], sumExp);
+        return wadDiv(outcomeExp, sumExp);
     }
 
     // ── LMSR cost function ────────────────────────────────────────────────────
@@ -69,28 +55,14 @@ library LMSR {
         return base + cushion;
     }
 
-    /// @dev C(q) = b * ln( sum_i exp(q_i / b) )
-    ///      Uses log-sum-exp trick: C(q) = b * (max + ln(sum_i exp((q_i - max)/b)))
+    /// @dev C(q) = b * ln(sum_i exp(q_i / b)). Uses the same bounded
+    ///      exponential domain and rounding as the MarketMaker trade quotes.
     function costFunction(uint256[] memory q, uint256 b) internal pure returns (uint256) {
-        uint256 len = q.length;
-        
-        // Find max(q_i / b) for numerical stability
-        uint256 maxQOverB = 0;
-        for (uint256 i = 0; i < len; i++) {
-            uint256 qOverB = wadDiv(q[i], b);
-            if (qOverB > maxQOverB) maxQOverB = qOverB;
+        uint256 sumExp;
+        for (uint256 i; i < q.length; ++i) {
+            sumExp += expWad(wadDiv(q[i], b));
         }
-        
-        // Compute sum of exp((q_i/b - max))
-        uint256 sumExp = 0;
-        for (uint256 i = 0; i < len; i++) {
-            uint256 qOverB = wadDiv(q[i], b);
-            uint256 shifted = qOverB >= maxQOverB ? qOverB - maxQOverB : 0;
-            sumExp += expWad(shifted);
-        }
-        
-        // Result: b * (max + ln(sumExp))
-        return wadMul(b, maxQOverB + lnWad(sumExp));
+        return wadMul(b, lnWad(sumExp));
     }
 
     // ── WAD fixed-point helpers ───────────────────────────────────────────────

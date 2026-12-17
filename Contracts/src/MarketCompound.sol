@@ -298,6 +298,7 @@ contract MarketCompound is Ownable, ReentrancyGuard {
 
         // Increase deposit amount by compounded yield
         position.depositAmount += netAmount;
+        position.yieldDebt = (position.depositAmount * market.accCompoundPerShare) / SHARE_MULTIPLIER;
         market.totalDeposits += netAmount;
 
         emit Compounded(marketId, user, msg.sender, totalYield, feeAmount, netAmount);

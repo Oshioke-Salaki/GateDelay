@@ -1,3 +1,24 @@
+jest.mock('ethers', () => {
+  const actual = jest.requireActual<typeof import('ethers')>('ethers');
+  return {
+    ...actual,
+    ethers: {
+      ...actual.ethers,
+      verifyMessage: jest.fn(() => '0xSigner'),
+      getAddress: jest.fn((value: string) => value),
+    },
+  };
+});
+
+beforeEach(() => {
+  jest.useFakeTimers();
+});
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   ReplayProtectionService,
@@ -6,7 +27,9 @@ import {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function makeRedis(overrides: Partial<{ set: jest.Mock; get: jest.Mock }> = {}) {
+function makeRedis(
+  overrides: Partial<{ set: jest.Mock; get: jest.Mock }> = {},
+) {
   return {
     set: jest.fn().mockResolvedValue('OK'),
     get: jest.fn().mockResolvedValue(null),
@@ -46,14 +69,11 @@ describe('ReplayProtectionService — Redis-backed', () => {
       nonce: 'nonce-1',
       timestamp: Date.now(),
       signature: 'sig',
-      signer: '0x0',
+      signer: '0xSigner',
       payload: {},
     });
 
-    // Signature verification will fail (no real sig), but nonce consumption
-    // happens after timestamp/signature checks — we test the nonce path via
-    // isNonceUsed and consumeNonce indirectly through verifyRequest flow.
-    // For the atomic path, assert SET NX was called with correct args.
+    expect(result.valid).toBe(true);
     expect(redis.set).toHaveBeenCalledWith(
       expect.stringContaining('nonce-1'),
       '1',
@@ -69,9 +89,6 @@ describe('ReplayProtectionService — Redis-backed', () => {
 
     // Bypass signature check by spying on verifyMessage — we only care about
     // the nonce-consumed branch here.
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
 
     const result = await svc.verifyRequest({
       nonce: 'used-nonce',
@@ -91,10 +108,6 @@ describe('ReplayProtectionService — Redis-backed', () => {
     const redis = makeRedis();
     const svc = await buildService(redis, { nonceTtlMs: 10_000 });
 
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
-
     await svc.verifyRequest({
       nonce: 'ttl-nonce',
       timestamp: Date.now(),
@@ -103,7 +116,7 @@ describe('ReplayProtectionService — Redis-backed', () => {
       payload: {},
     });
 
-    const [, , , ttl] = (redis.set as jest.Mock).mock.calls[0];
+    const [, , , ttl] = redis.set.mock.calls[0];
     expect(ttl).toBe(10); // 10_000 ms → 10 s
 
     jest.restoreAllMocks();
@@ -146,10 +159,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
   it('accepts a fresh nonce in memory', async () => {
     const svc = await buildService(null);
 
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
-
     const result = await svc.verifyRequest({
       nonce: 'mem-nonce-1',
       timestamp: Date.now(),
@@ -164,10 +173,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
 
   it('rejects a replayed nonce in memory', async () => {
     const svc = await buildService(null);
-
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
 
     const req = {
       nonce: 'mem-replay',
@@ -192,10 +197,6 @@ describe('ReplayProtectionService — memory fallback (no Redis)', () => {
 
     expect(await svc.isNonceUsed('unknown')).toBe(false);
 
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
-
     await svc.verifyRequest({
       nonce: 'known',
       timestamp: Date.now(),
@@ -215,10 +216,6 @@ describe('ReplayProtectionService — Redis failure degrades to memory', () => {
       set: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
     });
     const svc = await buildService(redis);
-
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
 
     // First call: Redis fails → memory fallback → nonce accepted
     const first = await svc.verifyRequest({
@@ -248,10 +245,6 @@ describe('ReplayProtectionService — Redis failure degrades to memory', () => {
 describe('ReplayProtectionService — concurrency simulation', () => {
   it('only one of two concurrent identical nonces is accepted (memory)', async () => {
     const svc = await buildService(null);
-
-    const { ethers } = await import('ethers');
-    jest.spyOn(ethers, 'verifyMessage').mockReturnValue('0xSigner');
-    jest.spyOn(ethers, 'getAddress').mockImplementation((v) => v);
 
     const req = {
       nonce: 'concurrent-nonce',

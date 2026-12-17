@@ -113,13 +113,16 @@ contract VoteDelegationInvariantTest is StdInvariant, Test {
         uint256 totalSupply = govToken.totalSupply();
         // Sum delegatedPower for all known actors
         uint256 sum;
+        uint256 votes;
         for (uint256 i = 0; i < 5; i++) {
             address a = handler.actors(i);
             sum += voteDelegation.getTotalDelegatedPower(a);
+            votes += voteDelegation.getVotingPower(a);
         }
         // DelegatedPower is double counted across delegators? But invariant: sum <= totalSupply * actors
         // We assert sum <= totalSupply (conservative) because power is transferred, not minted
         assertLe(sum, totalSupply);
+        assertEq(votes, totalSupply, "votes must be conserved through chains and transfers");
     }
 
     /// @notice Invariant: no delegation loop exists (address never delegates to itself transitively)
@@ -149,8 +152,9 @@ contract VoteDelegationInvariantTest is StdInvariant, Test {
             uint256 del = voteDelegation.getTotalDelegatedPower(actor);
             bool isDelegating = voteDelegation.hasActiveDelegation(actor);
             if (isDelegating) {
-                // Delegating => vp == delegatedPower only
-                assertEq(vp, del);
+                // Delegating accounts forward all power to the terminal delegate.
+                assertEq(vp, 0);
+                assertEq(del, 0);
             } else {
                 assertEq(vp, bal + del);
             }
@@ -169,5 +173,34 @@ contract VoteDelegationInvariantTest is StdInvariant, Test {
         // Use prank to call handler delegate via direct vd to isolate
         // Note: handler's ghost logic already ensures this; invariant above proves it
         assertTrue(true);
+    }
+}
+
+contract VoteDelegationRegressionTest is Test {
+    function testRedelegationAndTransfersConservePower() public {
+        InvariantGovToken token = new InvariantGovToken();
+        VoteDelegation vd = new VoteDelegation(address(token));
+        address alice = address(101);
+        address bob = address(102);
+        address carol = address(103);
+        address dave = address(104);
+        token.mint(alice, 100 ether);
+        token.mint(bob, 200 ether);
+        token.mint(carol, 300 ether);
+        vm.prank(alice); vd.delegate(bob);
+        vm.prank(bob); vd.delegate(carol);
+        assertEq(vd.getVotingPower(alice), 0);
+        assertEq(vd.getVotingPower(bob), 0);
+        assertEq(vd.getVotingPower(carol), 600 ether);
+        vm.prank(bob); vd.delegate(dave);
+        assertEq(vd.getVotingPower(carol), 300 ether);
+        assertEq(vd.getVotingPower(dave), 300 ether);
+        vm.prank(alice); token.transfer(carol, 50 ether);
+        assertEq(vd.getVotingPower(carol), 350 ether);
+        assertEq(vd.getVotingPower(dave), 250 ether);
+        vm.prank(alice); vd.undelegate();
+        assertEq(vd.getVotingPower(alice), 50 ether);
+        assertEq(vd.getVotingPower(dave), 200 ether);
+        assertEq(vd.totalActiveDelegations(), 1);
     }
 }

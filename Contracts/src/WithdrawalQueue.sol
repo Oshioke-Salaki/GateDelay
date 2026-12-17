@@ -6,6 +6,20 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
+/// @notice Minimal interface to the vault/shares contract that proves
+///         withdrawal entitlement and supports atomic reservation.
+interface IWithdrawalEntitlement {
+    /// @notice Reserve `amount` of `user`'s proven withdrawal entitlement.
+    /// @return reserved Amount actually reserved (must equal `amount` on success).
+    function reserveWithdrawal(address user, uint256 amount) external returns (uint256 reserved);
+
+    /// @notice Restore previously reserved entitlement to `user`.
+    function releaseWithdrawal(address user, uint256 amount) external;
+
+    /// @notice Consume (burn) previously reserved entitlement on settlement.
+    function consumeWithdrawal(address user, uint256 amount) external;
+}
+
 /// @title WithdrawalQueue
 /// @notice FIFO withdrawal request queue with cancellation and ordered processing.
 contract WithdrawalQueue is Ownable, ReentrancyGuard {
@@ -14,6 +28,8 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     // -------------------------------------------------------------------------
     // Custom errors
     // -------------------------------------------------------------------------
+    error NotQuarantined();
+    error InvalidLimit();
     error ZeroAddress();
     error ZeroAmount();
     error UnknownRequest();
@@ -47,23 +63,10 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         uint256 reserved;
     }
 
-    /// @notice Minimal interface to the vault/shares contract that proves
-    ///         withdrawal entitlement and supports atomic reservation.
-    interface IWithdrawalEntitlement {
-        /// @notice Reserve `amount` of `user`'s proven withdrawal entitlement.
-        /// @return reserved Amount actually reserved (must equal `amount` on success).
-        function reserveWithdrawal(address user, uint256 amount) external returns (uint256 reserved);
-
-        /// @notice Restore previously reserved entitlement to `user`.
-        function releaseWithdrawal(address user, uint256 amount) external;
-
-        /// @notice Consume (burn) previously reserved entitlement on settlement.
-        function consumeWithdrawal(address user, uint256 amount) external;
-    }
-
     // -------------------------------------------------------------------------
     // Storage
     // -------------------------------------------------------------------------
+    mapping(IERC20 => uint256) private _pendingLiability;
     uint256 private _nextId = 1;
 
     /// @dev id => request
@@ -91,6 +94,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     // -------------------------------------------------------------------------
     // Events
     // -------------------------------------------------------------------------
+    event WithdrawalRecovered(uint256 indexed id, address indexed user, address indexed token, uint256 amount);
     event ProcessorAdded(address indexed processor);
     event ProcessorRemoved(address indexed processor);
     event WithdrawalRequested(
@@ -278,6 +282,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         if (r.status != Status.PENDING) revert InvalidStatus();
 
         r.status = Status.CANCELLED;
+        _pendingLiability[r.token] -= r.amount;
         r.settledAt = uint64(block.timestamp);
 
         // Restore the reserved entitlement to the user.
@@ -306,8 +311,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     ///      request cannot indefinitely block otherwise payable requests. The
     ///      quarantined request can later be retried or cancelled via
     ///      `recoverQuarantined`.
-    /// @param token Token contract address used by the operation.
-    /// @return id Identifier of the relevant .
+    /// @return id Identifier of the processed request.
     /// @dev Access: Caller must satisfy `onlyProcessor` access checks.
     /// @dev Reverts: `QueueEmpty` if no pending entries remain.
     function processNext() external nonReentrant onlyProcessor returns (uint256 id) {
@@ -335,6 +339,11 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
                 IWithdrawalEntitlement(_entitlementSource).consumeWithdrawal(r.user, reserved);
             }
         }
+
+        r.token.safeTransfer(r.user, r.amount);
+        _pendingLiability[r.token] -= r.amount;
+        emit WithdrawalProcessed(id, r.user, r.amount);
+    }
 
     /// @notice Recover a quarantined request: retry payment, or cancel it if
     ///         `cancelIfFails` is true and the retry fails.
@@ -421,11 +430,15 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     /// @return Value produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function queueLength(IERC20 token) external view returns (uint256) {
-        return _queues[token].length;
+        uint256 count;
+        for (uint256 i = _head; i < _queue.length; i++) {
+            Request storage r = _requests[_queue[i]];
+            if (r.token == token && r.status == Status.PENDING) count++;
+        }
+        return count;
     }
 
-    /// @notice Read the next request id for `token` without removing it.
-    /// @param token Token contract address used by the operation.
+    /// @notice Count all pending requests across supported tokens.
     /// @return Value produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function queueLength() external view returns (uint256) {
@@ -450,8 +463,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         revert QueueEmpty();
     }
 
-    /// @notice Aggregate unsettled liability for `token` (PENDING + QUARANTINED).
-    /// @param token Token contract address used by the operation.
+    /// @notice Return all pending request ids in queue order.
     /// @return Value produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
     function pendingIds() external view returns (uint256[] memory) {

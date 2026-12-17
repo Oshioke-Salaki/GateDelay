@@ -350,8 +350,7 @@ export class WithdrawalService {
       }
       const { ts: cursorTs, id: cursorId } = decoded;
       const idx = candidates.findIndex(
-        (w) =>
-          w.createdAt.getTime() === cursorTs && w.id === cursorId,
+        (w) => w.createdAt.getTime() === cursorTs && w.id === cursorId,
       );
       if (idx !== -1) {
         candidates = candidates.slice(idx + 1);
@@ -467,7 +466,12 @@ export class WithdrawalService {
     // Issue 2 fix: verify the signer signed the full structured intent (not just
     // the withdrawal id), so the signature binds destination, asset, amount,
     // chain and expiry.
-    this.verifyMultiSigSignature(withdrawalId, dto.signature, signerAddress, record);
+    this.verifyMultiSigSignature(
+      withdrawalId,
+      dto.signature,
+      signerAddress,
+      record,
+    );
 
     ms.signatures[signerAddress] = dto.signature;
 
@@ -570,7 +574,8 @@ export class WithdrawalService {
         // ── Terminal: provider confirmed the tx does not exist / was dropped ──
         if (!receipt) {
           record.status = 'failed';
-          record.failureReason = 'Transaction not found on-chain (dropped or never mined)';
+          record.failureReason =
+            'Transaction not found on-chain (dropped or never mined)';
           this.withdrawals.set(withdrawalId, record);
           this.logger.warn(
             `Withdrawal ${withdrawalId} marked failed — no receipt returned`,

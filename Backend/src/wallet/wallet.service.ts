@@ -113,10 +113,7 @@ export class WalletService {
   }
 
   async getUserWallets(userId: string): Promise<WalletEntry[]> {
-    const docs = await this.walletModel
-      .find({ userId })
-      .lean()
-      .exec();
+    const docs = await this.walletModel.find({ userId }).lean().exec();
     return docs.map((d) => this.toEntry(d));
   }
 

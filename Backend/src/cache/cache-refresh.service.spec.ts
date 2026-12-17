@@ -5,7 +5,10 @@ import {
   CacheKeys,
   planCacheRefresh,
 } from './cache-refresh.policy';
-import { MarketResolverService } from '../markets/market-resolver.service';
+import {
+  MarketResolverService,
+  type Market,
+} from '../markets/market-resolver.service';
 import type { MarketDataService } from '../market-data/market-data.service';
 import type { MarketDocument } from '../markets/schemas/market.schema';
 import type { Model } from 'mongoose';
@@ -61,7 +64,10 @@ describe('cache refresh policy', () => {
 
   it('evicts all affected user portfolios on valuation update', () => {
     expect(
-      planCacheRefresh({ type: 'portfolio.valuation_updated', userIds: ['u1', 'u2'] }),
+      planCacheRefresh({
+        type: 'portfolio.valuation_updated',
+        userIds: ['u1', 'u2'],
+      }),
     ).toEqual({
       keys: [CacheKeys.portfolio('u1'), CacheKeys.portfolio('u2')],
       prefixes: [],
@@ -135,13 +141,20 @@ describe('CacheRefreshService', () => {
 });
 
 describe('MarketResolverService cache refresh', () => {
-  const market = {
+  const market: Market = {
     id: 'm1',
     title: 'Flight delay over 2 hours',
     deadline: new Date('2030-01-01T00:00:00.000Z'),
     totalYesStake: 1n,
     totalNoStake: 1n,
     status: 'active' as const,
+    resolutionCriteria: {
+      type: 'flight_departure_delay',
+      flightIata: 'AA123',
+      scheduledDeparture: '2020-01-01T00:00:00.000Z',
+      delayThresholdMinutes: 120,
+      delayedOutcome: 'YES',
+    },
   };
 
   let refresh: jest.Mock;
@@ -155,8 +168,7 @@ describe('MarketResolverService cache refresh', () => {
     exec: () => Promise<T>;
   };
   const query = <T>(resolve: () => Promise<T>) => {
-    let chain: Query<T>;
-    chain = {
+    const chain: Query<T> = {
       lean: () => chain,
       sort: () => chain,
       exec: resolve,
@@ -208,11 +220,25 @@ describe('MarketResolverService cache refresh', () => {
       ),
     };
     marketModel = model as unknown as Model<MarketDocument>;
-    resolver = new MarketResolverService(marketModel, {
-      refresh,
-    } as unknown as CacheRefreshService, {
-      getFlightResolutionEvidence: jest.fn(),
-    } as unknown as MarketDataService);
+    resolver = new MarketResolverService(
+      marketModel,
+      {
+        refresh,
+      } as unknown as CacheRefreshService,
+      {
+        getFlightResolutionEvidence: jest.fn().mockResolvedValue({
+          data: [
+            {
+              flight: { iata: 'AA123', status: 'landed' },
+              departure: {
+                scheduled: '2020-01-01T00:00:00.000Z',
+                actual: '2020-01-01T03:00:00.000Z',
+              },
+            },
+          ],
+        }),
+      } as unknown as MarketDataService,
+    );
   });
 
   it('refreshes on register and update', async () => {
@@ -228,18 +254,24 @@ describe('MarketResolverService cache refresh', () => {
   });
 
   it('does not refresh when updating an unknown market', async () => {
-    expect(await resolver.updateMarket('missing', { title: 'x' })).toBeUndefined();
+    expect(
+      await resolver.updateMarket('missing', { title: 'x' }),
+    ).toBeUndefined();
     expect(refresh).not.toHaveBeenCalled();
   });
 
   it('restores persisted markets when a new service instance starts', async () => {
     await resolver.registerMarket(market);
 
-    const restarted = new MarketResolverService(marketModel, {
-      refresh,
-    } as unknown as CacheRefreshService, {
-      getFlightResolutionEvidence: jest.fn(),
-    } as unknown as MarketDataService);
+    const restarted = new MarketResolverService(
+      marketModel,
+      {
+        refresh,
+      } as unknown as CacheRefreshService,
+      {
+        getFlightResolutionEvidence: jest.fn(),
+      } as unknown as MarketDataService,
+    );
     await restarted.onModuleInit();
 
     await expect(restarted.getMarket('m1')).resolves.toMatchObject({
@@ -258,9 +290,14 @@ describe('MarketResolverService cache refresh', () => {
       marketAddress: '0x0000000000000000000000000000000000000001',
     };
 
-    await expect(resolver.registerDiscoveredMarket(discovered)).resolves.toBe(true);
+    await expect(resolver.registerDiscoveredMarket(discovered)).resolves.toBe(
+      true,
+    );
     await expect(
-      resolver.registerDiscoveredMarket({ ...discovered, title: 'Replay title' }),
+      resolver.registerDiscoveredMarket({
+        ...discovered,
+        title: 'Replay title',
+      }),
     ).resolves.toBe(false);
     await expect(resolver.getMarket('m1')).resolves.toMatchObject({
       title: 'On-chain title',

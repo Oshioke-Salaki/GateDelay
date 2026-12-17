@@ -33,7 +33,10 @@ export class ApiVersionDeprecationMiddleware implements NestMiddleware {
     if (isDeprecatedPath) {
       res.setHeader('Deprecation', 'true');
       res.setHeader('Sunset', this.config.sunsetDate || '');
-      res.setHeader('Link', `<${this.config.migrationGuideUrl}>; rel="deprecation"; type="text/html"`);
+      res.setHeader(
+        'Link',
+        `<${this.config.migrationGuideUrl}>; rel="deprecation"; type="text/html"`,
+      );
       res.setHeader('X-API-Deprecated-Version', this.config.deprecatedVersion);
       res.setHeader('X-API-Current-Version', this.config.currentVersion);
       res.setHeader('X-API-Migration-Guide', this.config.migrationGuideUrl);
@@ -43,7 +46,9 @@ export class ApiVersionDeprecationMiddleware implements NestMiddleware {
   }
 }
 
-export const createApiVersionDeprecationMiddleware = (config?: Partial<ApiVersionConfig>) => {
+export const createApiVersionDeprecationMiddleware = (
+  config?: Partial<ApiVersionConfig>,
+) => {
   return (req: Request, res: Response, next: NextFunction) => {
     const middleware = new ApiVersionDeprecationMiddleware(config);
     middleware.use(req, res, next);

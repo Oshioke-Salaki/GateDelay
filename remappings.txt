@@ -1,3 +1,4 @@
 @openzeppelin/contracts/=Contracts/lib/openzeppelin-contracts/contracts/
+@openzeppelin/contracts-upgradeable/=Contracts/lib/openzeppelin-contracts-upgradeable/contracts/
 forge-std/=Contracts/lib/forge-std/src/
 @prb/math/=Contracts/lib/prb-math/

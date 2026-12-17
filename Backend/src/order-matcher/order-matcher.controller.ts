@@ -32,10 +32,7 @@ export class OrderMatcherController {
   }
 
   @Get('book')
-  book(
-    @Query('venueId') venueId: string,
-    @Query('pair') pair: string,
-  ) {
+  book(@Query('venueId') venueId: string, @Query('pair') pair: string) {
     return this.orderMatcher.getOrderBook(venueId, pair);
   }
 

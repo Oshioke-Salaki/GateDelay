@@ -72,9 +72,9 @@ function computeBackoffMs(
 
 /** Returns true for transient errors; false for permanent ones. */
 function isRetryable(err: unknown): boolean {
-  if (err instanceof BadRequestException) return false;   // validation errors are permanent
-  if (err instanceof ConflictException) return false;     // duplicate market — permanent
-  return true;                                             // everything else is transient
+  if (err instanceof BadRequestException) return false; // validation errors are permanent
+  if (err instanceof ConflictException) return false; // duplicate market — permanent
+  return true; // everything else is transient
 }
 
 // ─── Service ──────────────────────────────────────────────────────────────────
@@ -89,9 +89,7 @@ export class WebhookService implements OnModuleInit {
     process.env.WEBHOOK_TIMESTAMP_WINDOW_MS ?? 5 * 60 * 1000,
   );
 
-  private readonly maxAttempts = Number(
-    process.env.WEBHOOK_MAX_ATTEMPTS ?? 5,
-  );
+  private readonly maxAttempts = Number(process.env.WEBHOOK_MAX_ATTEMPTS ?? 5);
 
   // Backoff configuration (all values in ms)
   private readonly backoff = {
@@ -110,7 +108,9 @@ export class WebhookService implements OnModuleInit {
   ) {
     const primary = this.config.get<string>('WEBHOOK_SECRET') ?? '';
     const rotation = (this.config.get<string>('WEBHOOK_SECRET_ROTATION') ?? '')
-      .split(',').map((secret) => secret.trim()).filter(Boolean);
+      .split(',')
+      .map((secret) => secret.trim())
+      .filter(Boolean);
     this.acceptedSecrets = [primary, ...rotation];
   }
 
@@ -126,7 +126,11 @@ export class WebhookService implements OnModuleInit {
 
     const primarySecret = this.acceptedSecrets[0];
 
-    if (this.acceptedSecrets.some((secret) => !secret || secret === 'default-secret')) {
+    if (
+      this.acceptedSecrets.some(
+        (secret) => !secret || secret === 'default-secret',
+      )
+    ) {
       throw new Error(
         '[WebhookService] Webhook secrets must not contain placeholder values.',
       );
@@ -147,8 +151,6 @@ export class WebhookService implements OnModuleInit {
       );
     }
   }
-
-
 
   // ─── Ingress ────────────────────────────────────────────────────────────────
 
@@ -199,7 +201,7 @@ export class WebhookService implements OnModuleInit {
       );
       // Return the current status rather than an error so the sender can see
       // the event was already accepted.
-      return this.buildStatus(existing as WebhookEventRecord & { _id: unknown });
+      return this.buildStatus(existing);
     }
 
     // ── 3. Persist a verified, immutable event ───────────────────────────────
@@ -288,7 +290,7 @@ export class WebhookService implements OnModuleInit {
   async getWebhookStatus(eventId: string): Promise<WebhookStatus | undefined> {
     const doc = await this.eventModel.findOne({ eventId }).lean().exec();
     if (!doc) return undefined;
-    return this.buildStatus(doc as WebhookEventRecord);
+    return this.buildStatus(doc);
   }
 
   async getAllWebhookStatuses(): Promise<WebhookStatus[]> {
@@ -361,10 +363,8 @@ export class WebhookService implements OnModuleInit {
         `Webhook ${doc.eventId} processed successfully; market=${createdMarketId}`,
       );
     } catch (err) {
-      const errorMessage =
-        err instanceof Error ? err.message : String(err);
-      const errorName =
-        err instanceof Error ? err.constructor.name : 'Error';
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const errorName = err instanceof Error ? err.constructor.name : 'Error';
       const retryable = isRetryable(err);
 
       await this.attemptModel.create({

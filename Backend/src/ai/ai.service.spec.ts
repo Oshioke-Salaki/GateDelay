@@ -109,7 +109,9 @@ describe('AiService', () => {
   it('returns null for an empty cached sentiment result set', async () => {
     const { service } = buildService('');
 
-    await expect(service.getCachedAnalysis('unknown-market')).resolves.toBeNull();
+    await expect(
+      service.getCachedAnalysis('unknown-market'),
+    ).resolves.toBeNull();
   });
 
   it('builds mock analysis for empty optional signal inputs', async () => {

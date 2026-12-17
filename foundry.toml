@@ -22,6 +22,7 @@ auto_detect_solc = true
 remappings = [
   "forge-std/=Contracts/lib/forge-std/src/",
   "@openzeppelin/contracts/=Contracts/lib/openzeppelin-contracts/contracts/",
+  "@openzeppelin/contracts-upgradeable/=Contracts/lib/openzeppelin-contracts-upgradeable/contracts/",
   "openzeppelin-contracts/=Contracts/lib/openzeppelin-contracts/",
   "@prb/math/=Contracts/lib/prb-math/",
   "prb-math/PRBMathUD60x18.sol=Contracts/src/compat/PRBMathUD60x18.sol",

@@ -29,7 +29,7 @@ contract FlashLoanProtectionTest is Test {
     }
 
     function test_eoaAllowed() public {
-        vm.prank(user);
+        vm.prank(user, user);
         bool ok = fp.protectedAction(100);
         assertTrue(ok);
 
@@ -38,23 +38,23 @@ contract FlashLoanProtectionTest is Test {
     }
 
     function test_unapprovedContractReverts() public {
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         Malicious mal = new Malicious(fp);
 
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         vm.expectRevert(bytes("FlashLoanProtection: unapproved contract caller"));
         mal.attack(50);
     }
 
     function test_approveAllowsContract() public {
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         Malicious mal = new Malicious(fp);
 
         // Approve the malicious contract as legitimate
         vm.prank(owner);
         fp.approveContract(address(mal));
 
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         mal.attack(77);
 
         // Activity should be tracked for tx.origin (attacker)
@@ -64,19 +64,19 @@ contract FlashLoanProtectionTest is Test {
     }
 
     function test_revokePreventsAgain() public {
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         Malicious mal = new Malicious(fp);
 
         vm.prank(owner);
         fp.approveContract(address(mal));
 
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         mal.attack(5);
 
         vm.prank(owner);
         fp.revokeContract(address(mal));
 
-        vm.prank(attacker);
+        vm.prank(attacker, attacker);
         vm.expectRevert(bytes("FlashLoanProtection: unapproved contract caller"));
         mal.attack(6);
     }

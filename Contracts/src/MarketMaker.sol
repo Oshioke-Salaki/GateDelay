@@ -2,6 +2,7 @@
 pragma solidity ^0.8.20;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "./LMSR.sol";
 
@@ -121,7 +122,7 @@ contract MarketMaker {
 
     // ── State ─────────────────────────────────────────────────────────────────
 
-    ERC20Token public immutable collateral;
+    IERC20 public immutable collateral;
 
     /// @notice WAD shares per collateral base unit: `10**(18 - collateral.decimals())`.
     /// @dev Units: outcome shares, LMSR quantities, `b` and liabilities are WAD
@@ -274,8 +275,8 @@ contract MarketMaker {
 
     constructor(address _collateral) {
         if (_collateral == address(0)) revert ZeroAddress();
-        collateral = ERC20Token(_collateral);
-        uint8 decimals = ERC20Token(_collateral).decimals();
+        collateral = IERC20(_collateral);
+        uint8 decimals = IERC20Metadata(_collateral).decimals();
         if (decimals > 18) revert UnsupportedCollateralDecimals(decimals);
         collateralScale = 10 ** (18 - uint256(decimals));
         owner = msg.sender;
