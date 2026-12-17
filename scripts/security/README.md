@@ -58,6 +58,20 @@ Run bot tests locally with:
 node --test scripts/security/malware-bot.test.cjs
 ```
 
+## Clean PR smoke test
+
+Use a documentation-only PR to verify the successful scan path after the bot
+workflow and script have reached the default branch.
+
+1. Commit a harmless documentation change and open a pull request.
+2. Wait for **Malware guard** to finish successfully.
+3. Confirm that **PR malware bot** runs afterwards.
+4. Check for a bot comment reporting **No covered malware indicators found**
+   and a successful **Malware bot** status on the PR's latest commit.
+
+A successful local scan checks the content; the PR also verifies GitHub's
+workflow trigger, token permissions, comment posting, and commit-status updates.
+
 ## Required GitHub setup
 
 After this workflow reaches the default branch and has run once, open repository
