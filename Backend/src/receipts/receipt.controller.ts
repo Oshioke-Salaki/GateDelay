@@ -1,4 +1,5 @@
-import { Controller, Post, Get, Body, Param, Query } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Controller, Post, Get, Body, Param, Query, StreamableFile, UseGuards, Req } from '@nestjs/common';
 import { ReceiptService } from './receipt.service';
 
 @Controller('receipts')
@@ -70,12 +71,29 @@ export class ReceiptController {
     @Param('receiptId') receiptId: string,
     @Query('format') format: 'json' | 'csv' | 'pdf' = 'json',
   ) {
-    return this.receiptService.exportReceipt(receiptId, format);
+    const content = this.receiptService.exportReceipt(receiptId, format);
+    const types = { json: 'application/json', csv: 'text/csv; charset=utf-8', pdf: 'application/pdf' };
+    return new StreamableFile(Buffer.isBuffer(content) ? content : Buffer.from(content), {
+      type: types[format],
+      disposition: 'attachment; filename="receipt.' + format + '"',
+    });
   }
 
   @Post(':receiptId/share')
-  shareReceipt(@Param('receiptId') receiptId: string) {
-    return this.receiptService.shareReceipt(receiptId);
+  @UseGuards(JwtAuthGuard)
+  shareReceipt(@Param('receiptId') receiptId: string, @Req() req: { user: { id: string } }) {
+    return this.receiptService.shareReceipt(receiptId, req.user.id);
+  }
+
+  @Get('shared/:token')
+  getSharedReceipt(@Param('token') token: string) {
+    return this.receiptService.getSharedReceipt(token);
+  }
+
+  @Post('shared/:token/revoke')
+  @UseGuards(JwtAuthGuard)
+  revokeShare(@Param('token') token: string, @Req() req: { user: { id: string } }) {
+    return this.receiptService.revokeShare(token, req.user.id);
   }
 
   @Get('search/:userId')

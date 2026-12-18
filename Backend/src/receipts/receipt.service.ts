@@ -1,9 +1,14 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { createHash, randomBytes } from 'crypto';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { TransactionReceipt, ReceiptData } from './receipt.entity';
 
 @Injectable()
 export class ReceiptService {
+  constructor(@InjectModel('ReceiptShare') private readonly shares: Model<any>) {}
+
   private receipts = new Map<string, TransactionReceipt>();
   private receiptsByUser = new Map<string, string[]>();
 
@@ -102,7 +107,7 @@ export class ReceiptService {
   exportReceipt(
     receiptId: string,
     format: 'json' | 'csv' | 'pdf' = 'json',
-  ): string {
+  ): string | Buffer {
     const receiptData = this.getReceiptWithBlockchainData(receiptId);
 
     if (format === 'json') {
@@ -139,18 +144,61 @@ export class ReceiptService {
         .join('\n');
     }
 
-    // PDF format - return placeholder
-    return `PDF Receipt for ${receiptData.receipt.id}`;
+    if (format !== 'pdf') throw new BadRequestException('Unsupported export format');
+    const lines = ['GateDelay Transaction Receipt', ...Object.entries(receiptData.receipt)
+      .map(([key, value]) => key + ': ' + (value instanceof Date ? value.toISOString() : String(value)))];
+    const escape = (text: string) => text.replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&');
+    const content = 'BT /F1 10 Tf 40 800 Td 14 TL ' + lines.flatMap(line => {
+      const chunks = line.match(/.{1,85}/g) || [''];
+      return chunks.map(chunk => '(' + escape(chunk) + ') Tj T*');
+    }).join(' ') + ' ET';
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Length ' + Buffer.byteLength(content) + ' >>\nstream\n' + content + '\nendstream',
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    objects.forEach((object, index) => {
+      offsets.push(Buffer.byteLength(pdf));
+      pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    });
+    const xref = Buffer.byteLength(pdf);
+    pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.slice(1)
+      .map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('');
+    pdf += 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+    return Buffer.from(pdf);
   }
 
-  shareReceipt(receiptId: string): { shareToken: string; expiresAt: Date } {
+  async shareReceipt(receiptId: string, ownerId: string) {
     const receipt = this.getReceipt(receiptId);
-    const shareToken = Buffer.from(`${receiptId}:${Date.now()}`).toString(
-      'base64',
-    );
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
-
+    if (receipt.userId !== ownerId) throw new ForbiddenException();
+    const shareToken = randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await this.shares.create({ tokenHash: this.hashToken(shareToken), receiptId,
+      ownerId, scope: 'receipt:read', receipt, expiresAt });
     return { shareToken, expiresAt };
+  }
+
+  private hashToken(token: string): string {
+    if (!/^[a-f0-9]{64}$/.test(token)) throw new NotFoundException('Share not found');
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  async getSharedReceipt(token: string) {
+    const grant = await this.shares.findOne({ tokenHash: this.hashToken(token),
+      scope: 'receipt:read', revokedAt: null, expiresAt: { $gt: new Date() } }).lean();
+    if (!grant) throw new NotFoundException('Share not found');
+    return grant.receipt;
+  }
+
+  async revokeShare(token: string, ownerId: string) {
+    const result = await this.shares.updateOne({ tokenHash: this.hashToken(token), ownerId },
+      { $set: { revokedAt: new Date() } });
+    if (!result.matchedCount) throw new NotFoundException('Share not found');
+    return { revoked: true };
   }
 
   searchReceipts(
