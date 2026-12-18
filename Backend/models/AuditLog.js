@@ -86,4 +86,71 @@ auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 31536000 });
 
 const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 
+/**
+ * Record a compensating ledger reversal in the audit trail.
+ *
+ * Every compensating entry created when an orphaned deposit credit is reversed
+ * (e.g. after a source-block reorganization) must be traceable back to the
+ * original credit, including the reason and the reorg metadata that triggered
+ * the reversal.
+ *
+ * @param {Object} params
+ * @param {string|ObjectId} params.originalEntryId - Id of the credited ledger entry being reversed.
+ * @param {string|ObjectId} params.compensatingEntryId - Id of the compensating ledger entry.
+ * @param {string} params.reason - Human-readable reason for the reversal.
+ * @param {Object} [params.reorg] - Reorg metadata (e.g. `{ blockNumber, blockHash }`).
+ * @param {string|ObjectId} [params.userId] - Operator/system user id, if any.
+ * @param {string} [params.userEmail] - Operator/system user email, if any.
+ * @param {Object} [params.metadata] - Additional metadata to merge into the log.
+ * @returns {Promise<Object>} The created AuditLog document.
+ */
+auditLogSchema.statics.logLedgerReversal = async function logLedgerReversal({
+  originalEntryId,
+  compensatingEntryId,
+  reason,
+  reorg = {},
+  userId = null,
+  userEmail = null,
+  metadata = {},
+} = {}) {
+  if (!originalEntryId) {
+    throw new Error('logLedgerReversal requires originalEntryId');
+  }
+  if (!compensatingEntryId) {
+    throw new Error('logLedgerReversal requires compensatingEntryId');
+  }
+
+  const reorgMeta = {
+    blockNumber: reorg.blockNumber ?? null,
+    blockHash: reorg.blockHash ?? null,
+  };
+
+  return this.create({
+    action: 'LEDGER_DEPOSIT_REVERSED',
+    category: 'DATA',
+    userId,
+    userEmail,
+    resourceType: 'ledger_entry',
+    resourceId: String(originalEntryId),
+    description: `Deposit credit ${originalEntryId} reversed by compensating entry ${compensatingEntryId}${
+      reason ? `: ${reason}` : ''
+    }`,
+    status: 'SUCCESS',
+    severity: 'MEDIUM',
+    metadata: {
+      ...metadata,
+      originalEntryId: String(originalEntryId),
+      compensatingEntryId: String(compensatingEntryId),
+      reason: reason || null,
+      reorg: reorgMeta,
+    },
+    changes: {
+      before: { entryId: String(originalEntryId), status: 'CREDITED' },
+      after: { entryId: String(compensatingEntryId), status: 'REVERSED' },
+    },
+  });
+};
+
+const AuditLog = mongoose.model('AuditLog', auditLogSchema);
+
 module.exports = AuditLog;

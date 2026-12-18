@@ -1,4 +1,5 @@
 const Order = require('../models/Order');
+const OnChainTrade = require('../models/OnChainTrade');
 const Redis = require('ioredis');
 const mongoose = require('mongoose');
 const Big = require('big.js');
@@ -96,15 +97,85 @@ class TradeAggregator {
    * @param {object} tradeData - Standardized trade data
    */
   async collectExternalTrades(source, tradeData) {
-    const { pair, price, amount } = tradeData;
+    const { pair, price, amount, txHash } = tradeData;
     console.log(`Collecting trade from ${source}: ${pair} ${amount}@${price}`);
     
     // For external trades, we might just want to update real-time stats
     // and maybe save to a separate collection if needed.
     await this.updateRealTimeStats(pair, price, amount);
     
-    // Optionally log to a 'ExternalTrades' collection
-    // await ExternalTrade.create({ source, ...tradeData });
+    // Persist external trades so they are queryable for reconciliation
+    if (txHash) {
+      await OnChainTrade.updateOne(
+        { txHash },
+        {
+          $set: {
+            source,
+            pair,
+            price,
+            amount,
+            blockNumber: tradeData.blockNumber,
+            timestamp: tradeData.timestamp || new Date(),
+          },
+        },
+        { upsert: true }
+      );
+    }
+  }
+
+  /**
+   * Reconcile trades between two sources, reporting trades missing from either.
+   * @param {string} sourceA - Identifier for the first source
+   * @param {string} sourceB - Identifier for the second source
+   * @returns {Promise<Array>} List of discrepancy records
+   */
+  async reconcileTrades(sourceA, sourceB) {
+    const buildMap = (trades) => {
+      const map = new Map();
+      for (const trade of trades) {
+        const id = trade.txHash || trade.tradeId || trade.id;
+        if (id) map.set(String(id), trade);
+      }
+      return map;
+    };
+
+    const tradesA = await OnChainTrade.find({ source: sourceA }).lean();
+    const tradesB = await OnChainTrade.find({ source: sourceB }).lean();
+
+    const mapA = buildMap(tradesA);
+    const mapB = buildMap(tradesB);
+
+    const discrepancies = [];
+
+    for (const [tradeId, trade] of mapA.entries()) {
+      if (!mapB.has(tradeId)) {
+        discrepancies.push({
+          type: 'missing_in_source',
+          presentIn: sourceA,
+          missingFrom: sourceB,
+          tradeId,
+          pair: trade.pair,
+          blockNumber: trade.blockNumber,
+          trade,
+        });
+      }
+    }
+
+    for (const [tradeId, trade] of mapB.entries()) {
+      if (!mapA.has(tradeId)) {
+        discrepancies.push({
+          type: 'missing_in_source',
+          presentIn: sourceB,
+          missingFrom: sourceA,
+          tradeId,
+          pair: trade.pair,
+          blockNumber: trade.blockNumber,
+          trade,
+        });
+      }
+    }
+
+    return discrepancies;
   }
 
   /**
