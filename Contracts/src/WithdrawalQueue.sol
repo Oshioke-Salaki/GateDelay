@@ -63,10 +63,27 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
         uint256 reserved;
     }
 
+    /// @notice Per-token snapshot of liabilities against the queue's balance.
+    struct FundingStatus {
+        /// @dev Amount owed to PENDING requests.
+        uint256 pendingLiability;
+        /// @dev Amount owed to QUARANTINED requests (still payable).
+        uint256 quarantinedLiability;
+        /// @dev Token balance currently held by the queue.
+        uint256 balance;
+        /// @dev Balance in excess of total liabilities (0 when underfunded).
+        uint256 available;
+        /// @dev Total liabilities not covered by the balance (0 when funded).
+        uint256 deficit;
+    }
+
     // -------------------------------------------------------------------------
     // Storage
     // -------------------------------------------------------------------------
+    /// @dev Outstanding liability per token: PENDING plus QUARANTINED requests.
     mapping(IERC20 => uint256) private _pendingLiability;
+    /// @dev Portion of `_pendingLiability` owed to QUARANTINED requests.
+    mapping(IERC20 => uint256) private _quarantinedLiability;
     uint256 private _nextId = 1;
 
     /// @dev id => request
@@ -379,6 +396,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
             r.status = Status.PROCESSED;
             r.settledAt = uint64(block.timestamp);
             _pendingLiability[r.token] -= r.amount;
+            _quarantinedLiability[r.token] -= r.amount;
             emit WithdrawalRecovered(id, r.user, address(r.token), r.amount);
             emit WithdrawalProcessed(id, r.user, r.amount);
             return true;
@@ -388,6 +406,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
             r.status = Status.CANCELLED;
             r.settledAt = uint64(block.timestamp);
             _pendingLiability[r.token] -= r.amount;
+            _quarantinedLiability[r.token] -= r.amount;
             emit WithdrawalCancelled(id, r.user);
         }
         return false;
@@ -563,5 +582,63 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
             statuses[i] = _requests[rid].status;
         }
         nextCursor = end;
+    }
+
+    // -------------------------------------------------------------------------
+    // Liability & funding views
+    // -------------------------------------------------------------------------
+
+    /// @notice Amount owed to PENDING requests for `token`.
+    /// @param token Token contract address used by the operation.
+    /// @return Value produced by the operation.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function pendingLiability(IERC20 token) public view returns (uint256) {
+        return _pendingLiability[token] - _quarantinedLiability[token];
+    }
+
+    /// @notice Amount owed to QUARANTINED requests for `token`.
+    /// @param token Token contract address used by the operation.
+    /// @return Value produced by the operation.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function quarantinedLiability(IERC20 token) public view returns (uint256) {
+        return _quarantinedLiability[token];
+    }
+
+    /// @notice Total amount owed for `token` (pending + quarantined).
+    /// @param token Token contract address used by the operation.
+    /// @return Value produced by the operation.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function totalLiability(IERC20 token) public view returns (uint256) {
+        return _pendingLiability[token];
+    }
+
+    /// @notice Liabilities, balance, available surplus and funding deficit for `token`.
+    /// @dev `available` and `deficit` compare the queue's token balance against
+    ///      `totalLiability(token)`; at most one of them is non-zero.
+    /// @param token Token contract address used by the operation.
+    /// @return status Funding snapshot for `token`.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function fundingStatus(IERC20 token) external view returns (FundingStatus memory status) {
+        uint256 total = _pendingLiability[token];
+        uint256 bal = token.balanceOf(address(this));
+
+        status.pendingLiability = total - _quarantinedLiability[token];
+        status.quarantinedLiability = _quarantinedLiability[token];
+        status.balance = bal;
+        if (bal >= total) {
+            status.available = bal - total;
+        } else {
+            status.deficit = total - bal;
+        }
+    }
+
+    /// @notice Total liabilities for `token` not covered by the queue's balance.
+    /// @param token Token contract address used by the operation.
+    /// @return Value produced by the operation.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function fundingDeficit(IERC20 token) external view returns (uint256) {
+        uint256 total = _pendingLiability[token];
+        uint256 bal = token.balanceOf(address(this));
+        return total > bal ? total - bal : 0;
     }
 }
