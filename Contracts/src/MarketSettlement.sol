@@ -17,6 +17,8 @@ contract MarketSettlement {
     error InvalidSettlementAmount();
     error SettlementNotComplete();
     error ZeroAddress();
+    error UnregisteredMarket();
+    error InvalidPool();
 
     // -------------------------------------------------------------------------
     // Types
@@ -122,8 +124,20 @@ contract MarketSettlement {
         // Check not already settled
         if (_settlements[market].status == SettlementStatus.COMPLETE) revert AlreadySettled();
 
+        if (!marketFactory.isRegisteredMarket(market)) revert UnregisteredMarket();
+        address registeredPool = resolution.getPool(market);
+        if (pool == address(0) || pool != registeredPool) revert InvalidPool();
+
+        LiquidityPool registeredLiquidityPool = LiquidityPool(registeredPool);
+        MarketFactory.MarketInfo memory marketInfo = marketFactory.getMarketInfo(market);
+        if (
+            registeredLiquidityPool.market() != market ||
+            address(registeredLiquidityPool.collateralToken()) != marketInfo.collateralToken ||
+            registeredLiquidityPool.resolution() != address(resolution)
+        ) revert InvalidPool();
+
         // Get total collateral available for distribution
-        uint256 totalAmount = LiquidityPool(pool).totalLiquidity();
+        uint256 totalAmount = registeredLiquidityPool.totalLiquidity();
 
         _settlements[market] = Settlement({
             totalAmount: totalAmount,

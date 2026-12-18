@@ -80,9 +80,16 @@ contract CoreFlowGasTest is Test {
 
     function test_gas_resolveAndSettle() public {
         ERC20Token collateral = new ERC20Token(0);
-        PositionToken positionToken = new PositionToken(address(this));
+        uint256 factoryNonce = vm.getNonce(address(this)) + 1;
+        address predictedFactory = vm.computeCreateAddress(address(this), factoryNonce);
+        PositionToken positionToken = new PositionToken(predictedFactory);
         MarketFactory factory = new MarketFactory(address(positionToken));
-        address market = address(0xDEAD);
+        address market = factory.createMarket(
+            address(collateral),
+            block.timestamp + 1 hours,
+            1 ether,
+            "ipfs://gas-market"
+        );
         LiquidityPool pool = new LiquidityPool(address(collateral), market);
         PriceOracle priceOracle = new PriceOracle();
         priceOracle.registerFeed(ORACLE_FEED, "Oracle/USD", 365 days);
@@ -90,6 +97,8 @@ contract CoreFlowGasTest is Test {
         priceOracle.updatePrice(ORACLE_FEED, 1e18);
 
         Resolution resolution = new Resolution(1 days, address(this), address(this), address(positionToken), address(priceOracle));
+        factory.setResolution(address(resolution));
+        resolution.setMarketFactory(address(factory));
         pool.setResolution(address(resolution));
         resolution.registerMarket(market, address(pool), block.timestamp + 1 hours, ORACLE_FEED);
         collateral.mint(address(this), 1_000 ether);

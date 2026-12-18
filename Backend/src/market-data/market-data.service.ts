@@ -3,15 +3,18 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { firstValueFrom } from 'rxjs';
+import { Agent as HttpsAgent } from 'https';
 import { CacheService } from '../cache/cache.service';
 
 const TTL = 5 * 60 * 1000; // 5 minutes
+const DEFAULT_BASE_URL = 'https://api.aviationstack.com/v1';
+const HTTPS_AGENT = new HttpsAgent({ rejectUnauthorized: true });
 
 @Injectable()
 export class MarketDataService {
   private readonly logger = new Logger(MarketDataService.name);
   private readonly apiKey: string;
-  private readonly baseUrl = 'http://api.aviationstack.com/v1';
+  private readonly baseUrl: string;
 
   constructor(
     private readonly httpService: HttpService,
@@ -19,6 +22,26 @@ export class MarketDataService {
     private readonly cache: CacheService,
   ) {
     this.apiKey = this.configService.get<string>('AVIATION_STACK_API_KEY', '');
+    const configuredBaseUrl = this.configService.get<string>(
+      'AVIATION_STACK_BASE_URL',
+      DEFAULT_BASE_URL,
+    );
+    let parsedBaseUrl: URL;
+    try {
+      parsedBaseUrl = new URL(configuredBaseUrl);
+    } catch {
+      throw new Error('AVIATION_STACK_BASE_URL must be a valid HTTPS URL');
+    }
+    if (
+      parsedBaseUrl.protocol !== 'https:' ||
+      parsedBaseUrl.username ||
+      parsedBaseUrl.password ||
+      parsedBaseUrl.search ||
+      parsedBaseUrl.hash
+    ) {
+      throw new Error('AVIATION_STACK_BASE_URL must be a valid HTTPS URL');
+    }
+    this.baseUrl = `${parsedBaseUrl.origin}${parsedBaseUrl.pathname.replace(/\/+$/, '')}`;
   }
 
   async getFlights(params: {
@@ -104,6 +127,8 @@ export class MarketDataService {
       this.httpService.get(`${this.baseUrl}${endpoint}`, {
         params: clean,
         timeout: 10000,
+        maxRedirects: 0,
+        httpsAgent: HTTPS_AGENT,
       }),
     );
     return res.data;

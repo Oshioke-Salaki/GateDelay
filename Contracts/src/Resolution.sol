@@ -29,6 +29,9 @@ contract Resolution is ReentrancyGuard {
     error OracleFeedStale();
     error ZeroAddress();
     error InvalidDisputeWindow();
+    error InvalidOutcome();
+    error InvalidMarketFactory();
+    error MarketFactoryAlreadyConfigured();
 
     // -------------------------------------------------------------------------
     // Types
@@ -57,6 +60,7 @@ contract Resolution is ReentrancyGuard {
         MarketFactory.MarketStatus newStatus,
         address indexed updater
     );
+    event MarketFactoryConfigured(address indexed marketFactory);
 
     // -------------------------------------------------------------------------
     // Immutable state
@@ -66,6 +70,7 @@ contract Resolution is ReentrancyGuard {
     address public immutable admin;
     PositionToken public immutable positionToken;
     PriceOracle public immutable priceOracle;
+    MarketFactory public marketFactory;
 
     // -------------------------------------------------------------------------
     // Mutable state
@@ -105,6 +110,22 @@ contract Resolution is ReentrancyGuard {
     // External functions
     // -------------------------------------------------------------------------
 
+    /// @notice Configure the factory that mirrors Resolution lifecycle transitions.
+    /// @dev The factory must also be configured to trust this Resolution contract.
+    function setMarketFactory(address _marketFactory) external {
+        if (msg.sender != admin) revert NotAdmin();
+        if (address(marketFactory) != address(0)) revert MarketFactoryAlreadyConfigured();
+        if (_marketFactory == address(0) || _marketFactory.code.length == 0) {
+            revert InvalidMarketFactory();
+        }
+        if (MarketFactory(_marketFactory).resolution() != address(this)) {
+            revert InvalidMarketFactory();
+        }
+
+        marketFactory = MarketFactory(_marketFactory);
+        emit MarketFactoryConfigured(_marketFactory);
+    }
+
     /// @notice Register a market with its pool, resolution deadline, and oracle feed ID.
     /// @param market      The market address.
     /// @param pool        The LiquidityPool address for this market.
@@ -124,6 +145,7 @@ contract Resolution is ReentrancyGuard {
         _oracleFeedIds[market] = oracleFeedId;
         _marketStatus[market] = MarketFactory.MarketStatus.OPEN;
 
+        _syncFactoryStatus(market, MarketFactory.MarketStatus.OPEN);
         emit OracleFeedRegistered(market, oracleFeedId);
     }
 
@@ -140,6 +162,7 @@ contract Resolution is ReentrancyGuard {
         if (msg.sender != resolver) revert NotResolver();
         if (block.timestamp <= _deadlines[market]) revert DeadlineNotPassed();
         if (_marketStatus[market] != MarketFactory.MarketStatus.OPEN) revert MarketNotOpen();
+        if (outcome == Outcome.NONE) revert InvalidOutcome();
         if (data.length == 0) revert EmptyResolutionData();
 
         // Enforce oracle freshness before resolution
@@ -164,6 +187,7 @@ contract Resolution is ReentrancyGuard {
 
         LiquidityPool(_pools[market]).setMarketStatus(MarketFactory.MarketStatus.RESOLVED);
 
+        _syncFactoryStatus(market, MarketFactory.MarketStatus.RESOLVED);
         emit MarketResolved(market, outcome, msg.sender);
         emit MarketStatusUpdated(market, oldStatus, MarketFactory.MarketStatus.RESOLVED, msg.sender);
     }
@@ -183,6 +207,7 @@ contract Resolution is ReentrancyGuard {
         _marketStatus[market] = MarketFactory.MarketStatus.DISPUTED;
         LiquidityPool(_pools[market]).setMarketStatus(MarketFactory.MarketStatus.DISPUTED);
 
+        _syncFactoryStatus(market, MarketFactory.MarketStatus.DISPUTED);
         emit DisputeRaised(market, msg.sender, evidenceURI);
         emit MarketStatusUpdated(market, oldStatus, MarketFactory.MarketStatus.DISPUTED, msg.sender);
     }
@@ -196,6 +221,7 @@ contract Resolution is ReentrancyGuard {
     function settleDispute(address market, Outcome finalOutcome) external {
         if (msg.sender != admin) revert NotAdmin();
         if (_marketStatus[market] != MarketFactory.MarketStatus.DISPUTED) revert MarketNotDisputed();
+        if (finalOutcome == Outcome.NONE) revert InvalidOutcome();
 
         _records[market].outcome = finalOutcome;
         MarketFactory.MarketStatus oldStatus = _marketStatus[market];
@@ -203,6 +229,7 @@ contract Resolution is ReentrancyGuard {
         _disputeWindowEnd[market] = block.timestamp + disputeWindowSeconds;
 
         LiquidityPool(_pools[market]).setMarketStatus(MarketFactory.MarketStatus.RESOLVED);
+        _syncFactoryStatus(market, MarketFactory.MarketStatus.RESOLVED);
         emit MarketStatusUpdated(market, oldStatus, MarketFactory.MarketStatus.RESOLVED, msg.sender);
     }
 
@@ -289,6 +316,7 @@ contract Resolution is ReentrancyGuard {
         MarketFactory.MarketStatus oldStatus = _marketStatus[market];
         _marketStatus[market] = MarketFactory.MarketStatus.CANCELLED;
         LiquidityPool(_pools[market]).setMarketStatus(MarketFactory.MarketStatus.CANCELLED);
+        _syncFactoryStatus(market, MarketFactory.MarketStatus.CANCELLED);
         emit MarketStatusUpdated(market, oldStatus, MarketFactory.MarketStatus.CANCELLED, msg.sender);
     }
 
@@ -302,6 +330,11 @@ contract Resolution is ReentrancyGuard {
     /// @dev Access: No caller-specific access restriction is imposed.
     function getMarketStatus(address market) external view returns (MarketFactory.MarketStatus) {
         return _marketStatus[market];
+    }
+
+    /// @notice Returns the trusted pool registered for a market.
+    function getPool(address market) external view returns (address) {
+        return _pools[market];
     }
 
     /// @notice Returns the resolution record for a market.
@@ -318,5 +351,11 @@ contract Resolution is ReentrancyGuard {
     /// @dev Access: No caller-specific access restriction is imposed.
     function getDisputeWindowEnd(address market) external view returns (uint256) {
         return _disputeWindowEnd[market];
+    }
+
+    function _syncFactoryStatus(address market, MarketFactory.MarketStatus status) private {
+        if (address(marketFactory) != address(0)) {
+            marketFactory.syncMarketStatus(market, status);
+        }
     }
 }

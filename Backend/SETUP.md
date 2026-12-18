@@ -115,6 +115,8 @@ EMAIL_FROM=noreply@gatedelay.com
 
 # AviationStack (if using flight data features)
 AVIATION_STACK_API_KEY=your_aviationstack_key
+# Optional custom provider endpoint; must support verified HTTPS
+AVIATION_STACK_BASE_URL=https://api.aviationstack.com/v1
 
 # Gas estimation (Etherscan enrichment)
 ETHERSCAN_API_KEY=your_etherscan_api_key_here
