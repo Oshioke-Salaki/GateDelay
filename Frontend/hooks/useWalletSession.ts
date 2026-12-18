@@ -101,6 +101,13 @@ export function useWalletSession() {
   const [session, setSession] = useState<SessionData | null>(null);
   const [isRenewalNeeded, setIsRenewalNeeded] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
+  const [sessionVersion, setSessionVersion] = useState(0);
+
+  const accountKey = address ? address.toLowerCase() : null;
+
+  const bumpSessionVersion = useCallback(() => {
+    setSessionVersion((v) => v + 1);
+  }, []);
 
   const tabIdRef = useRef<string>(getTabId());
   const channelRef = useRef<BroadcastChannel | null>(null);
@@ -140,7 +147,8 @@ export function useWalletSession() {
     setSession(null);
     setIsRenewalNeeded(false);
     setTimeLeft(null);
-  }, []);
+    bumpSessionVersion();
+  }, [bumpSessionVersion]);
 
   const broadcastEvent = useCallback(
     (type: SessionEventType, data: SessionData | null, walletAddress: string) => {
@@ -341,6 +349,10 @@ export function useWalletSession() {
 
   // Timer + visibility/focus revalidation
   useEffect(() => {
+    bumpSessionVersion();
+  }, [accountKey, bumpSessionVersion]);
+
+  useEffect(() => {
     if (!session) return;
 
     const handleExpiry = () => {
@@ -425,5 +437,7 @@ export function useWalletSession() {
     timeLeft,
     renewSession,
     clearSession,
+    accountKey,
+    sessionVersion,
   };
 }

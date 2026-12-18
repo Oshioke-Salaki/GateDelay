@@ -804,3 +804,312 @@ export const settingsValidation = {
     return true;
   },
 };
+
+/* -------------------------------------------------------------------------- */
+/* Export flow support (FE-1566 / FE-1567 / FE-1568)                          */
+/* -------------------------------------------------------------------------- */
+
+export type ExportPasswordField = "password" | "confirmPassword";
+
+export type ExportPasswordResetReason =
+  | "success"
+  | "cancel"
+  | "account-change"
+  | "unmount";
+
+export type ExportPasswordResetHandler = (
+  reason: ExportPasswordResetReason
+) => void;
+
+/**
+ * Registry of password-clearing callbacks owned by the export UI. The export
+ * flow calls `resetExportPasswords` whenever it finishes (success or cancel),
+ * when the active account changes, and when the component unmounts, so no
+ * plaintext export password is ever left in component state.
+ */
+export class ExportPasswordRegistry {
+  private handlers = new Set<ExportPasswordResetHandler>();
+
+  register(handler: ExportPasswordResetHandler): () => void {
+    this.handlers.add(handler);
+    return () => {
+      this.handlers.delete(handler);
+    };
+  }
+
+  reset(reason: ExportPasswordResetReason): void {
+    this.handlers.forEach((handler) => {
+      try {
+        handler(reason);
+      } catch (error) {
+        reportError("Export password reset handler failed", error);
+      }
+    });
+  }
+
+  size(): number {
+    return this.handlers.size;
+  }
+}
+
+export const exportPasswordRegistry = new ExportPasswordRegistry();
+
+export function resetExportPasswords(reason: ExportPasswordResetReason): void {
+  exportPasswordRegistry.reset(reason);
+}
+
+export interface ExportHistorySaveSuccess {
+  ok: true;
+}
+
+export interface ExportHistorySaveFailure {
+  ok: false;
+  error: string;
+}
+
+export type ExportHistorySaveResult =
+  | ExportHistorySaveSuccess
+  | ExportHistorySaveFailure;
+
+export interface ExportDownloadSuccess {
+  ok: true;
+  filename?: string;
+}
+
+export interface ExportDownloadFailure {
+  ok: false;
+  error: string;
+}
+
+export type ExportDownloadResult =
+  | ExportDownloadSuccess
+  | ExportDownloadFailure;
+
+/**
+ * Structured result for an export run. `download` and `historySave` are
+ * reported independently: a successful archive download is never downgraded
+ * to a failure because the local history record could not be persisted.
+ * Callers surface `historySave.ok === false` as a nonblocking storage warning.
+ */
+export interface ExportResult {
+  download: ExportDownloadResult;
+  historySave: ExportHistorySaveResult;
+  /** True only when the archive was delivered to the user. */
+  success: boolean;
+  /** Nonblocking warning message when history persistence failed. */
+  storageWarning: string | null;
+}
+
+export function buildExportResult(
+  download: ExportDownloadResult,
+  historySave: ExportHistorySaveResult
+): ExportResult {
+  const success = download.ok === true;
+  const storageWarning =
+    success && !historySave.ok
+      ? `Archive downloaded, but the export history could not be saved: ${historySave.error}`
+      : null;
+  return { download, historySave, success, storageWarning };
+}
+
+/**
+ * Runs the history persistence step for an export. Failures are caught and
+ * converted into a structured `{ ok: false, error }` so they can be reported
+ * as a nonblocking warning instead of aborting the export.
+ */
+export async function persistExportHistory(
+  save: () => void | Promise<void>
+): Promise<ExportHistorySaveResult> {
+  try {
+    await save();
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Unknown storage error";
+    reportError("Failed to persist export history", error);
+    return { ok: false, error: message };
+  }
+}
+
+export const EXPORT_ARCHIVE_SCHEMA_VERSION = 1;
+
+export interface ExportArchiveRecord {
+  id?: string;
+  timestamp: string | number;
+  [key: string]: unknown;
+}
+
+export interface ExportArchive {
+  schemaVersion: number;
+  walletAddress: string;
+  chain: string;
+  records: ExportArchiveRecord[];
+  dateRange?: {
+    from?: string | number;
+    to?: string | number;
+  };
+  [key: string]: unknown;
+}
+
+export interface ExportPreviewContext {
+  walletAddress: string;
+  chain: string;
+  /** Optional inclusive lower bound the archive must cover. */
+  expectedFrom?: string | number;
+  /** Optional inclusive upper bound the archive must cover. */
+  expectedTo?: string | number;
+  /** Optional expected record count for exact-match validation. */
+  expectedRecordCount?: number;
+}
+
+export interface ExportPreviewSummary {
+  schemaVersion: number;
+  walletAddress: string;
+  chain: string;
+  recordCount: number;
+  earliest: number | null;
+  latest: number | null;
+}
+
+export type ExportPreviewResult =
+  | { ok: true; summary: ExportPreviewSummary }
+  | { ok: false; errors: string[] };
+
+function toTimestamp(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function normalizeAddress(address: string): string {
+  return address.trim().toLowerCase();
+}
+
+/**
+ * Validates a decrypted transaction archive before any merge is allowed.
+ * Checks schema version and required fields, wallet address equality with the
+ * active session, chain match, date coverage bounds, and record counts.
+ */
+export function validateExportArchivePreview(
+  archive: unknown,
+  context: ExportPreviewContext
+): ExportPreviewResult {
+  const errors: string[] = [];
+
+  if (!isPlainObject(archive)) {
+    return { ok: false, errors: ["Archive payload must be an object"] };
+  }
+
+  const schemaVersion = archive.schemaVersion;
+  if (typeof schemaVersion !== "number" || !Number.isFinite(schemaVersion)) {
+    errors.push("Archive is missing a valid schemaVersion");
+  } else if (schemaVersion !== EXPORT_ARCHIVE_SCHEMA_VERSION) {
+    errors.push(
+      `Unsupported archive schemaVersion ${schemaVersion} (expected ${EXPORT_ARCHIVE_SCHEMA_VERSION})`
+    );
+  }
+
+  const walletAddress = archive.walletAddress;
+  if (typeof walletAddress !== "string" || walletAddress.trim() === "") {
+    errors.push("Archive is missing a walletAddress");
+  } else if (normalizeAddress(walletAddress) !== normalizeAddress(context.walletAddress)) {
+    errors.push("Archive wallet address does not match the active session");
+  }
+
+  const chain = archive.chain;
+  if (typeof chain !== "string" || chain.trim() === "") {
+    errors.push("Archive is missing a chain");
+  } else if (chain.trim().toLowerCase() !== context.chain.trim().toLowerCase()) {
+    errors.push(`Archive chain "${chain}" does not match active chain "${context.chain}"`);
+  }
+
+  const records = archive.records;
+  if (!Array.isArray(records)) {
+    errors.push("Archive is missing a records array");
+  }
+
+  let earliest: number | null = null;
+  let latest: number | null = null;
+
+  if (Array.isArray(records)) {
+    if (records.length === 0) {
+      errors.push("Archive contains no records");
+    }
+    if (
+      typeof context.expectedRecordCount === "number" &&
+      records.length !== context.expectedRecordCount
+    ) {
+      errors.push(
+        `Archive record count ${records.length} does not match expected ${context.expectedRecordCount}`
+      );
+    }
+    records.forEach((record, index) => {
+      if (!isPlainObject(record)) {
+        errors.push(`Record at index ${index} is not an object`);
+        return;
+      }
+      const ts = toTimestamp(record.timestamp);
+      if (ts === null) {
+        errors.push(`Record at index ${index} has an invalid timestamp`);
+        return;
+      }
+      if (earliest === null || ts < earliest) earliest = ts;
+      if (latest === null || ts > latest) latest = ts;
+    });
+  }
+
+  const dateRange = archive.dateRange;
+  if (dateRange !== undefined) {
+    if (!isPlainObject(dateRange)) {
+      errors.push("Archive dateRange must be an object");
+    } else {
+      if (dateRange.from !== undefined && toTimestamp(dateRange.from) === null) {
+        errors.push("Archive dateRange.from is invalid");
+      }
+      if (dateRange.to !== undefined && toTimestamp(dateRange.to) === null) {
+        errors.push("Archive dateRange.to is invalid");
+      }
+    }
+  }
+
+  if (context.expectedFrom !== undefined) {
+    const expectedFrom = toTimestamp(context.expectedFrom);
+    if (expectedFrom === null) {
+      errors.push("Expected date coverage lower bound is invalid");
+    } else if (earliest === null || earliest > expectedFrom) {
+      errors.push("Archive does not cover the expected start date");
+    }
+  }
+
+  if (context.expectedTo !== undefined) {
+    const expectedTo = toTimestamp(context.expectedTo);
+    if (expectedTo === null) {
+      errors.push("Expected date coverage upper bound is invalid");
+    } else if (latest === null || latest < expectedTo) {
+      errors.push("Archive does not cover the expected end date");
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    summary: {
+      schemaVersion: schemaVersion as number,
+      walletAddress: walletAddress as string,
+      chain: chain as string,
+      recordCount: (records as ExportArchiveRecord[]).length,
+      earliest,
+      latest,
+    },
+  };
+}
