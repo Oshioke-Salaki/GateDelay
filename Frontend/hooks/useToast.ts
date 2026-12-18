@@ -45,6 +45,15 @@ export interface ToastContextValue {
   error: (title: string, message?: string, opts?: Partial<ToastInput>) => string;
   warning: (title: string, message?: string, opts?: Partial<ToastInput>) => string;
   info: (title: string, message?: string, opts?: Partial<ToastInput>) => string;
+  /**
+   * Nonblocking warning for local storage / persistence failures.
+   * Uses a longer default duration and supports an optional retry action.
+   */
+  storageWarning: (
+    title: string,
+    message?: string,
+    opts?: Partial<ToastInput> & { onRetry?: () => void; retryLabel?: string },
+  ) => string;
 }
 
 // ─── Context (default is a no-op stub) ───────────────────────────────────────
@@ -58,10 +67,39 @@ export const ToastContext = createContext<ToastContextValue>({
   error: () => "",
   warning: () => "",
   info: () => "",
+  storageWarning: () => "",
 });
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useToast(): ToastContextValue {
-  return useContext(ToastContext);
+  const ctx = useContext(ToastContext);
+
+  const storageWarning = ctx.storageWarning;
+  if (typeof storageWarning === "function" && storageWarning !== noopStorageWarning) {
+    return ctx;
+  }
+
+  return {
+    ...ctx,
+    storageWarning: (title, message, opts) => {
+      const { onRetry, retryLabel, ...rest } = opts ?? {};
+      return ctx.warning(title, message, {
+        duration: 9000,
+        ...rest,
+        ...(onRetry
+          ? {
+              action: {
+                label: retryLabel ?? "Retry",
+                onClick: onRetry,
+              },
+            }
+          : {}),
+      });
+    },
+  };
+}
+
+function noopStorageWarning(): string {
+  return "";
 }

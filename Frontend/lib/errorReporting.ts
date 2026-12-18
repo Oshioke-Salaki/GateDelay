@@ -13,6 +13,75 @@ export interface ErrorReport {
 
 const STORAGE_KEY = "gate_delay_error_reports";
 const MAX_ERRORS = 50;
+const REDACTED = "[REDACTED]";
+
+const SENSITIVE_KEY_PATTERN =
+  /^(authorization|token|access[_-]?token|refresh[_-]?token|private[_-]?key|seed[_-]?phrase|mnemonic|secret|password|api[_-]?key|signature)$/i;
+
+const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi;
+const HEX_PRIVATE_KEY_PATTERN = /\b0x[a-fA-F0-9]{64}\b/g;
+const MNEMONIC_PATTERN =
+  /\b(?:[a-z]{3,10}\s+){11}[a-z]{3,10}\b|\b(?:[a-z]{3,10}\s+){23}[a-z]{3,10}\b/gi;
+
+function isSensitiveKey(key: string): boolean {
+  return SENSITIVE_KEY_PATTERN.test(key);
+}
+
+function scrubString(value: string): string {
+  return value
+    .replace(BEARER_PATTERN, `Bearer ${REDACTED}`)
+    .replace(HEX_PRIVATE_KEY_PATTERN, REDACTED)
+    .replace(MNEMONIC_PATTERN, REDACTED);
+}
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+  if (typeof value !== "object" || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function redactSecrets<T>(value: T, seen: WeakSet<object> = new WeakSet()): T {
+  if (typeof value === "string") {
+    return scrubString(value) as unknown as T;
+  }
+
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return "[Circular]" as unknown as T;
+    seen.add(value);
+    return value.map((item) => redactSecrets(item, seen)) as unknown as T;
+  }
+
+  if (isPlainObject(value)) {
+    if (seen.has(value)) return "[Circular]" as unknown as T;
+    seen.add(value);
+    const result: Record<string, any> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (isSensitiveKey(key)) {
+        result[key] = REDACTED;
+      } else {
+        result[key] = redactSecrets(val, seen);
+      }
+    }
+    return result as unknown as T;
+  }
+
+  return value;
+}
+
+function redactReport(report: ErrorReport): ErrorReport {
+  return {
+    ...report,
+    message: typeof report.message === "string" ? scrubString(report.message) : report.message,
+    stack: typeof report.stack === "string" ? scrubString(report.stack) : report.stack,
+    componentStack:
+      typeof report.componentStack === "string"
+        ? scrubString(report.componentStack)
+        : report.componentStack,
+    context: report.context !== undefined ? redactSecrets(report.context) : report.context,
+    url: typeof report.url === "string" ? scrubString(report.url) : report.url,
+  };
+}
+=======
 
 class ErrorReporter {
   private errors: ErrorReport[] = [];
@@ -23,7 +92,10 @@ class ErrorReporter {
       try {
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
-          this.errors = JSON.parse(stored);
+          const parsed = JSON.parse(stored);
+          if (Array.isArray(parsed)) {
+            this.errors = parsed.map((report) => redactReport(report));
+          }
         }
       } catch (e) {
         console.error("Failed to load error reports from localStorage", e);
@@ -49,7 +121,7 @@ class ErrorReporter {
   }
 
   exportErrors(): string {
-    return JSON.stringify(this.errors, null, 2);
+    return JSON.stringify(this.errors.map((report) => redactReport(report)), null, 2);
   }
 
   downloadErrors(): void {
@@ -72,13 +144,13 @@ class ErrorReporter {
 
   addReport(level: "error" | "warning" | "info", message: string, context?: any, errorStack?: string): void {
     const report: ErrorReport = {
-      message,
+      message: scrubString(message),
       level,
-      context,
-      stack: errorStack,
+      context: context !== undefined ? redactSecrets(context) : context,
+      stack: errorStack ? scrubString(errorStack) : errorStack,
       timestamp: new Date().toISOString(),
       userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "Server",
-      url: typeof window !== "undefined" ? window.location.href : "Server",
+      url: typeof window !== "undefined" ? scrubString(window.location.href) : "Server",
     };
 
     this.errors = [report, ...this.errors].slice(0, MAX_ERRORS);
@@ -97,7 +169,10 @@ class ErrorReporter {
   private saveAndNotify(): void {
     if (typeof window !== "undefined") {
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(this.errors));
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify(this.errors.map((report) => redactReport(report)))
+        );
       } catch (e) {
         console.error("Failed to save error reports to localStorage", e);
       }

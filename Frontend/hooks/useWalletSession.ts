@@ -19,6 +19,13 @@ export function useWalletSession() {
   const [session, setSession] = useState<SessionData | null>(null);
   const [isRenewalNeeded, setIsRenewalNeeded] = useState(false);
   const [timeLeft, setTimeLeft] = useState<number | null>(null);
+  const [sessionVersion, setSessionVersion] = useState(0);
+
+  const accountKey = address ? address.toLowerCase() : null;
+
+  const bumpSessionVersion = useCallback(() => {
+    setSessionVersion((v) => v + 1);
+  }, []);
 
   const saveSession = useCallback((walletAddress: string) => {
     const expiresAt = Date.now() + SESSION_TIMEOUT;
@@ -36,7 +43,8 @@ export function useWalletSession() {
     setSession(null);
     setIsRenewalNeeded(false);
     setTimeLeft(null);
-  }, []);
+    bumpSessionVersion();
+  }, [bumpSessionVersion]);
 
   const renewSession = useCallback(() => {
     if (!address) return;
@@ -65,6 +73,10 @@ export function useWalletSession() {
   }, [isConnected, address, saveSession, clearSession]);
 
   useEffect(() => {
+    bumpSessionVersion();
+  }, [accountKey, bumpSessionVersion]);
+
+  useEffect(() => {
     if (!session) return;
 
     const updateTimeLeft = () => {
@@ -91,5 +103,7 @@ export function useWalletSession() {
     timeLeft,
     renewSession,
     clearSession,
+    accountKey,
+    sessionVersion,
   };
 }

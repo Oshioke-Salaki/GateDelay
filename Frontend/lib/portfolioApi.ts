@@ -310,3 +310,231 @@ export async function recordPositionExecution({
     window.dispatchEvent(new Event(PORTFOLIO_REFRESH_EVENT));
   }
 }
+
+export interface TransactionArchiveRecord {
+  txHash: string;
+  logIndex: number;
+  chainId: number;
+  account: string;
+  marketId: string;
+  action: "BUY" | "SELL";
+  shares: number;
+  timestamp: number;
+}
+
+export interface TransactionArchive {
+  schemaVersion: number;
+  walletAddress: string;
+  chainId: number;
+  exportedAt: number;
+  records: TransactionArchiveRecord[];
+}
+
+export interface TransactionArchivePreview {
+  valid: boolean;
+  errors: string[];
+  walletAddress: string;
+  chainId: number;
+  recordCount: number;
+  buyCount: number;
+  sellCount: number;
+  earliestTimestamp: number | null;
+  latestTimestamp: number | null;
+  dateCoverageDays: number;
+}
+
+export interface PreviewTransactionArchiveOptions {
+  archive: unknown;
+  walletAddress: string;
+  chainId: number;
+  expectedRecordCount?: number;
+  minDateCoverageDays?: number;
+}
+
+const SUPPORTED_ARCHIVE_SCHEMA_VERSION = 1;
+
+function parseArchiveRecord(value: unknown, index: number, errors: string[]): TransactionArchiveRecord | null {
+  if (!isObject(value)) {
+    errors.push(`Archive record ${index} is not an object.`);
+    return null;
+  }
+  const txHash = typeof value.txHash === "string" ? value.txHash : "";
+  if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) {
+    errors.push(`Archive record ${index} has an invalid transaction hash.`);
+  }
+  const logIndex = typeof value.logIndex === "number" ? value.logIndex : Number(value.logIndex);
+  if (!Number.isInteger(logIndex) || logIndex < 0) {
+    errors.push(`Archive record ${index} has an invalid log index.`);
+  }
+  const chainId = typeof value.chainId === "number" ? value.chainId : Number(value.chainId);
+  if (!Number.isInteger(chainId) || chainId <= 0) {
+    errors.push(`Archive record ${index} has an invalid chain id.`);
+  }
+  const account = typeof value.account === "string" ? value.account : "";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(account)) {
+    errors.push(`Archive record ${index} has an invalid account address.`);
+  }
+  const marketId = typeof value.marketId === "string" ? value.marketId : "";
+  if (!marketId) {
+    errors.push(`Archive record ${index} is missing a market id.`);
+  }
+  const action = value.action;
+  if (action !== "BUY" && action !== "SELL") {
+    errors.push(`Archive record ${index} has an invalid action.`);
+  }
+  const shares = typeof value.shares === "number" ? value.shares : Number(value.shares);
+  if (!Number.isFinite(shares) || shares <= 0) {
+    errors.push(`Archive record ${index} has invalid shares.`);
+  }
+  const timestamp = typeof value.timestamp === "number" ? value.timestamp : new Date(String(value.timestamp)).getTime();
+  if (!Number.isFinite(timestamp)) {
+    errors.push(`Archive record ${index} has an invalid timestamp.`);
+  }
+  if (errors.length > 0) return null;
+  return {
+    txHash,
+    logIndex,
+    chainId,
+    account,
+    marketId,
+    action: action as "BUY" | "SELL",
+    shares,
+    timestamp,
+  };
+}
+
+export function previewTransactionArchive({
+  archive,
+  walletAddress,
+  chainId,
+  expectedRecordCount,
+  minDateCoverageDays,
+}: PreviewTransactionArchiveOptions): TransactionArchivePreview {
+  const errors: string[] = [];
+  const emptyPreview: TransactionArchivePreview = {
+    valid: false,
+    errors,
+    walletAddress,
+    chainId,
+    recordCount: 0,
+    buyCount: 0,
+    sellCount: 0,
+    earliestTimestamp: null,
+    latestTimestamp: null,
+    dateCoverageDays: 0,
+  };
+
+  if (!isObject(archive)) {
+    errors.push("The decrypted archive is not a valid object.");
+    return emptyPreview;
+  }
+
+  const schemaVersion = archive.schemaVersion;
+  if (typeof schemaVersion !== "number" || !Number.isInteger(schemaVersion)) {
+    errors.push("The archive is missing a valid schema version.");
+  } else if (schemaVersion !== SUPPORTED_ARCHIVE_SCHEMA_VERSION) {
+    errors.push(`Unsupported archive schema version ${schemaVersion}.`);
+  }
+
+  const archiveWallet = typeof archive.walletAddress === "string" ? archive.walletAddress : "";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(archiveWallet)) {
+    errors.push("The archive is missing a valid wallet address.");
+  } else if (archiveWallet.toLowerCase() !== walletAddress.toLowerCase()) {
+    errors.push("The archive wallet address does not match the active wallet session.");
+  }
+
+  const archiveChainId = typeof archive.chainId === "number" ? archive.chainId : Number(archive.chainId);
+  if (!Number.isInteger(archiveChainId) || archiveChainId <= 0) {
+    errors.push("The archive is missing a valid chain id.");
+  } else if (archiveChainId !== chainId) {
+    errors.push(`The archive chain ${archiveChainId} does not match the active chain ${chainId}.`);
+  }
+
+  const exportedAt = typeof archive.exportedAt === "number"
+    ? archive.exportedAt
+    : new Date(String(archive.exportedAt)).getTime();
+  if (!Number.isFinite(exportedAt)) {
+    errors.push("The archive is missing a valid export timestamp.");
+  }
+
+  if (!Array.isArray(archive.records)) {
+    errors.push("The archive is missing a records list.");
+    return emptyPreview;
+  }
+
+  const records: TransactionArchiveRecord[] = [];
+  archive.records.forEach((entry, index) => {
+    const record = parseArchiveRecord(entry, index, errors);
+    if (record) records.push(record);
+  });
+
+  if (expectedRecordCount !== undefined && archive.records.length !== expectedRecordCount) {
+    errors.push(
+      `The archive contains ${archive.records.length} records but ${expectedRecordCount} were expected.`,
+    );
+  }
+
+  let buyCount = 0;
+  let sellCount = 0;
+  let earliestTimestamp: number | null = null;
+  let latestTimestamp: number | null = null;
+  for (const record of records) {
+    if (record.action === "BUY") buyCount += 1;
+    else sellCount += 1;
+    if (record.chainId !== chainId) {
+      errors.push(`Archive record ${record.txHash} belongs to chain ${record.chainId}.`);
+    }
+    if (record.account.toLowerCase() !== walletAddress.toLowerCase()) {
+      errors.push(`Archive record ${record.txHash} belongs to a different wallet.`);
+    }
+    if (earliestTimestamp === null || record.timestamp < earliestTimestamp) earliestTimestamp = record.timestamp;
+    if (latestTimestamp === null || record.timestamp > latestTimestamp) latestTimestamp = record.timestamp;
+  }
+
+  const dateCoverageDays = earliestTimestamp !== null && latestTimestamp !== null
+    ? (latestTimestamp - earliestTimestamp) / (24 * 60 * 60 * 1000)
+    : 0;
+  if (minDateCoverageDays !== undefined && dateCoverageDays < minDateCoverageDays) {
+    errors.push(
+      `The archive covers ${dateCoverageDays.toFixed(1)} days but at least ${minDateCoverageDays} days are required.`,
+    );
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    walletAddress,
+    chainId,
+    recordCount: records.length,
+    buyCount,
+    sellCount,
+    earliestTimestamp,
+    latestTimestamp,
+    dateCoverageDays,
+  };
+}
+
+export async function mergeTransactionArchive(
+  options: PreviewTransactionArchiveOptions,
+  signal?: AbortSignal,
+): Promise<TransactionArchivePreview> {
+  const preview = previewTransactionArchive(options);
+  if (!preview.valid) {
+    throw new Error(`Transaction archive failed validation: ${preview.errors.join(" ")}`);
+  }
+  const token = getAccessToken();
+  await requestApi("/positions/import", token, {
+    method: "POST",
+    signal,
+    body: JSON.stringify({
+      walletAddress: preview.walletAddress,
+      chainId: preview.chainId,
+      recordCount: preview.recordCount,
+      records: (options.archive as TransactionArchive).records,
+    }),
+  });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(PORTFOLIO_REFRESH_EVENT));
+  }
+  return preview;
+}
