@@ -1,7 +1,11 @@
-import { Controller, Post, Get, Body, Param, Query } from '@nestjs/common';
+import { Controller, Post, Get, Body, Param, Query, UseGuards } from '@nestjs/common';
 import { ReceiptService } from './receipt.service';
 
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ReceiptAccessGuard } from './receipt-access.guard';
+
 @Controller('receipts')
+@UseGuards(JwtAuthGuard, ReceiptAccessGuard)
 export class ReceiptController {
   constructor(private readonly receiptService: ReceiptService) {}
 
@@ -94,3 +98,4 @@ export class ReceiptController {
     });
   }
 }
+

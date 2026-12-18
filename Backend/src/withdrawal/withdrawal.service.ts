@@ -145,6 +145,21 @@ export class WithdrawalService {
     this.provider = new ethers.JsonRpcProvider(rpcUrl);
   }
 
+  private assertSupportedChain(chainId: number | undefined): void {
+    const configured = Number(this.config.get('BLOCKCHAIN_CHAIN_ID', 5000));
+    if (!Number.isSafeInteger(chainId) || chainId !== configured) {
+      throw new BadRequestException('Unsupported withdrawal chain');
+    }
+  }
+
+  private async assertProviderChain(chainId: number): Promise<void> {
+    this.assertSupportedChain(chainId);
+    const network = await this.provider.getNetwork();
+    if (network.chainId !== BigInt(chainId)) {
+      throw new BadRequestException('Withdrawal provider chain mismatch');
+    }
+  }
+
   // ── Public API ─────────────────────────────────────────────────────────────
 
   /**
@@ -161,6 +176,7 @@ export class WithdrawalService {
     multiSigId?: string;
     record: WithdrawalRecord;
   } {
+    this.assertSupportedChain(dto.chainId);
     const fromAddress = this.checksumAddress(dto.fromAddress);
     const toAddress = this.checksumAddress(dto.toAddress);
     const isNative =
@@ -210,7 +226,7 @@ export class WithdrawalService {
       toAddress,
       tokenAddress,
       amount: dto.amount,
-      chainId: dto.chainId ?? 0,
+      chainId: dto.chainId!,
       expiry: dto.expiry ?? 0,
       status: 'pending',
       confirmations: 0,
@@ -279,6 +295,7 @@ export class WithdrawalService {
       }
     }
 
+    await this.assertProviderChain(record.chainId);
     record.txHash = dto.txHash;
     record.status = 'submitted';
     record.submittedAt = new Date();
@@ -561,6 +578,7 @@ export class WithdrawalService {
   ): Promise<void> {
     const record = this.withdrawals.get(withdrawalId);
     if (!record) return;
+    await this.assertProviderChain(record.chainId);
 
     let attempt = 0;
 
@@ -640,6 +658,7 @@ export class WithdrawalService {
 
   private async refreshConfirmations(record: WithdrawalRecord): Promise<void> {
     if (!record.txHash) return;
+    await this.assertProviderChain(record.chainId);
 
     try {
       const receipt = await this.provider.getTransactionReceipt(record.txHash);
@@ -842,3 +861,4 @@ export class WithdrawalService {
     }
   }
 }
+
