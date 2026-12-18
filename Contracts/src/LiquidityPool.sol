@@ -21,6 +21,10 @@ interface IERC20 {
     /// @dev Access: The interface specifies no caller restriction; implementations may enforce
     ///     access checks.
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    /// @notice Returns the token balance of `account`.
+    /// @param account Account address to query.
+    /// @return Token balance of `account`.
+    function balanceOf(address account) external view returns (uint256);
 }
 
 /// @title LiquidityPool
@@ -91,6 +95,9 @@ contract LiquidityPool is ReentrancyGuard {
     // -------------------------------------------------------------------------
 
     /// @notice Deposit collateral into the pool and receive LP tokens.
+    /// @dev Transfer-fee tokens are supported: LP tokens are minted for, and
+    ///      `totalLiquidity` is credited with, the collateral the pool actually
+    ///      received (its balance change), not the requested `amount`.
     /// @param amount Amount of collateral to deposit (must be > 0).
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
     /// @dev Reverts: `ZeroDepositAmount` if `amount == 0` is true. `MarketFinalised` if
@@ -103,17 +110,21 @@ contract LiquidityPool is ReentrancyGuard {
             marketStatus == MarketFactory.MarketStatus.CANCELLED
         ) revert MarketFinalised();
 
+        uint256 balanceBefore = collateralToken.balanceOf(address(this));
         // Transfer collateral from caller (requires prior approval)
         collateralToken.transferFrom(msg.sender, address(this), amount);
 
         // Calculate LP tokens to mint
+        // Credit only the collateral that arrived (fee-on-transfer tokens deliver less).
+        uint256 received = collateralToken.balanceOf(address(this)) - balanceBefore;
+        if (received == 0) revert ZeroDepositAmount();
         uint256 lpMinted;
         if (totalLiquidity == 0) {
             // First deposit: 1:1 ratio
-            lpMinted = amount;
+            lpMinted = received;
         } else {
             // Subsequent deposits: proportional
-            lpMinted = (amount * _totalLPSupply) / totalLiquidity;
+            lpMinted = (received * _totalLPSupply) / totalLiquidity;
         }
 
         // Mint LP tokens
@@ -121,9 +132,9 @@ contract LiquidityPool is ReentrancyGuard {
         _totalLPSupply += lpMinted;
 
         // Update total liquidity
-        totalLiquidity += amount;
+        totalLiquidity += received;
 
-        emit LiquidityChanged(msg.sender, true, amount, lpMinted);
+        emit LiquidityChanged(msg.sender, true, received, lpMinted);
     }
 
     /// @notice Withdraw collateral by burning LP tokens.
