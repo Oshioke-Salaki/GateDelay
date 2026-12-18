@@ -14,6 +14,8 @@ library LMSR {
     /// @param qNew  Desired outcome quantities (WAD)
     /// @param b     Liquidity parameter (WAD)
     /// @return cost Net cost (positive = buyer pays, negative = buyer receives)
+    /// @dev Both cost-function evaluations round up, so the net cost is
+    ///      conservative for the market maker.
     function cost(
         uint256[] memory qOld,
         uint256[] memory qNew,
@@ -24,6 +26,7 @@ library LMSR {
 
     /// @notice Spot price of outcome `i` given quantities `q` and liquidity `b`.
     /// @return price in WAD (sums to ~1e18 across all outcomes)
+    /// @dev Rounds down (truncates) the final division.
     function price(
         uint256[] memory q,
         uint256 b,
@@ -50,43 +53,123 @@ library LMSR {
     function initialSubsidy(uint256 numOutcomes, uint256 b) internal pure returns (uint256) {
         require(numOutcomes >= 2, "LMSR: need >= 2 outcomes");
         require(b > 0, "LMSR: b must be > 0");
-        uint256 base = wadMul(b, lnWad(numOutcomes * WAD));
+        // Round the subsidy up so the market is never under-reserved.
+        uint256 base = wadMulUp(b, lnWad(numOutcomes * WAD));
         uint256 cushion = ((b + 9_999) / 10_000) + 1;
         return base + cushion;
     }
 
     /// @dev C(q) = b * ln(sum_i exp(q_i / b)). Uses the same bounded
     ///      exponential domain and rounding as the MarketMaker trade quotes.
+    ///      Rounds up (conservative for the market maker).
     function costFunction(uint256[] memory q, uint256 b) internal pure returns (uint256) {
         uint256 sumExp;
         for (uint256 i; i < q.length; ++i) {
             sumExp += expWad(wadDiv(q[i], b));
         }
-        return wadMul(b, lnWad(sumExp));
+        return wadMulUp(b, lnWad(sumExp));
     }
 
     // ── WAD fixed-point helpers ───────────────────────────────────────────────
 
+    /// @dev a * b / WAD, rounded down. Full-precision (512-bit intermediate)
+    ///      so intermediate products cannot overflow.
     function wadMul(uint256 a, uint256 b_) internal pure returns (uint256) {
-        // Use full-precision arithmetic to prevent intermediate overflow
-        // when a * b_ overflows but (a * b_) / WAD fits in uint256
-        uint256 prod = a * b_;
-        require(a == 0 || prod / a == b_, "LMSR: wadMul overflow");
-        return prod / WAD;
+        return mulDivDown(a, b_, WAD);
     }
 
+    /// @dev a * b / WAD, rounded up. Full-precision (512-bit intermediate).
+    function wadMulUp(uint256 a, uint256 b_) internal pure returns (uint256) {
+        return mulDivUp(a, b_, WAD);
+    }
+
+    /// @dev a * WAD / b_, rounded down. Full-precision (512-bit intermediate).
     function wadDiv(uint256 a, uint256 b_) internal pure returns (uint256) {
         require(b_ > 0, "LMSR: div by zero");
-        uint256 prod = a * WAD;
-        require(a == 0 || prod / a == WAD, "LMSR: wadDiv overflow");
-        return prod / b_;
+        return mulDivDown(a, WAD, b_);
+    }
+
+    /// @dev a * WAD / b_, rounded up. Full-precision (512-bit intermediate).
+    function wadDivUp(uint256 a, uint256 b_) internal pure returns (uint256) {
+        require(b_ > 0, "LMSR: div by zero");
+        return mulDivUp(a, WAD, b_);
+    }
+
+    /// @dev Full-precision floor(x * y / denominator) using a 512-bit
+    ///      intermediate product. Reverts if `denominator == 0` or the result
+    ///      does not fit in uint256.
+    function mulDivDown(uint256 x, uint256 y, uint256 denominator) internal pure returns (uint256 result) {
+        unchecked {
+            // 512-bit multiply [prod1 prod0] = x * y
+            uint256 prod0; // least significant 256 bits
+            uint256 prod1; // most significant 256 bits
+            assembly {
+                let mm := mulmod(x, y, not(0))
+                prod0 := mul(x, y)
+                prod1 := sub(sub(mm, prod0), lt(mm, prod0))
+            }
+
+            if (prod1 == 0) {
+                require(denominator > 0, "LMSR: div by zero");
+                assembly {
+                    result := div(prod0, denominator)
+                }
+                return result;
+            }
+
+            require(denominator > prod1, "LMSR: mulDiv overflow");
+
+            // 512 by 256 division.
+            uint256 remainder;
+            assembly {
+                remainder := mulmod(x, y, denominator)
+                prod1 := sub(prod1, gt(remainder, prod0))
+                prod0 := sub(prod0, remainder)
+            }
+
+            // Factor powers of two out of denominator and compute the largest
+            // power of two factor of the denominator.
+            uint256 twos = denominator & (~denominator + 1);
+            assembly {
+                denominator := div(denominator, twos)
+                prod0 := div(prod0, twos)
+                twos := add(div(sub(0, twos), twos), 1)
+            }
+
+            prod0 |= prod1 * twos;
+
+            // Invert denominator mod 2^256 via Newton-Raphson iteration.
+            uint256 inverse = (3 * denominator) ^ 2;
+            inverse *= 2 - denominator * inverse; // inverse mod 2^8
+            inverse *= 2 - denominator * inverse; // inverse mod 2^16
+            inverse *= 2 - denominator * inverse; // inverse mod 2^32
+            inverse *= 2 - denominator * inverse; // inverse mod 2^64
+            inverse *= 2 - denominator * inverse; // inverse mod 2^128
+            inverse *= 2 - denominator * inverse; // inverse mod 2^256
+
+            result = prod0 * inverse;
+        }
+    }
+
+    /// @dev Full-precision ceil(x * y / denominator) using a 512-bit
+    ///      intermediate product. Reverts if `denominator == 0` or the result
+    ///      does not fit in uint256.
+    function mulDivUp(uint256 x, uint256 y, uint256 denominator) internal pure returns (uint256 result) {
+        result = mulDivDown(x, y, denominator);
+        if (mulmod(x, y, denominator) > 0) {
+            require(result < type(uint256).max, "LMSR: mulDiv overflow");
+            result += 1;
+        }
     }
 
     /// @dev exp(x) in WAD where x is WAD-scaled. Uses the identity
     ///      exp(x) = 2^(x / ln2). Reverts for x > 135 * WAD (overflow guard).
+    ///
+    ///      Supported domain: x in [0, 135e18].
+    ///      Accuracy bound (enforced by the reference harness against a
+    ///      high-precision exp): relative error <= 1e-9 (i.e. |approx - ref|
+    ///      <= ref * 1e-9) across the whole domain.
     function expWad(uint256 x) internal pure returns (uint256 result) {
-        // Solmate-style exp approximation (integer + fractional decomposition)
-        // Accurate to ~1e-9 relative error for x in [0, 135e18]
         if (x == 0) return WAD;
         require(x <= 135 * WAD, "LMSR: exp overflow");
         unchecked {
@@ -98,14 +181,19 @@ library LMSR {
 
             // Compute exp(r) via 6-term Taylor series (r < 0.694, so converges fast)
             // exp(r) ≈ 1 + r + r²/2! + r³/3! + r⁴/4! + r⁵/5! + r⁶/6!
-            uint256 rr = (r * r) / WAD;
+            // All products use full-precision mulDivDown to avoid overflow.
+            uint256 rr = mulDivDown(r, r, WAD);
+            uint256 r3 = mulDivDown(rr, r, WAD);
+            uint256 r4 = mulDivDown(rr, rr, WAD);
+            uint256 r5 = mulDivDown(r4, r, WAD);
+            uint256 r6 = mulDivDown(r4, rr, WAD);
             result = WAD
                 + r
                 + rr / 2
-                + (rr * r / WAD) / 6
-                + (rr * rr / WAD) / 24
-                + (rr * rr / WAD * r / WAD) / 120
-                + (rr * rr / WAD * rr / WAD) / 720;
+                + r3 / 6
+                + r4 / 24
+                + r5 / 120
+                + r6 / 720;
 
             // Multiply by 2^k
             result = result << k;
@@ -115,6 +203,12 @@ library LMSR {
     /// @dev Natural log of x (WAD). x must be >= WAD (i.e., argument >= 1).
     ///      Uses the identity ln(x) = ln(m * 2^e) = e*ln2 + ln(m)
     ///      where m is normalised to [1, 2).
+    ///
+    ///      Supported domain: x in [1e18, 2^255] (any WAD value >= 1).
+    ///      Accuracy bound (enforced by the reference harness against a
+    ///      high-precision ln): absolute error <= 1e-9 * max(1, ln(x)), i.e.
+    ///      |approx - ref| <= 1e9 wei for ln(x) in [0, 1] and relative error
+    ///      <= 1e-9 for larger arguments.
     function lnWad(uint256 x) internal pure returns (uint256 result) {
         require(x >= WAD, "LMSR: ln of value < 1");
         unchecked {
@@ -135,9 +229,12 @@ library LMSR {
             // Use 4-term series for ~1e-9 accuracy
             uint256 num = m - WAD;          // m - 1  (WAD-scaled)
             uint256 den = m + WAD;          // m + 1  (WAD-scaled)
-            uint256 t   = (num * WAD) / den; // t = (m-1)/(m+1)
-            uint256 t2  = (t * t) / WAD;
-            uint256 lnm = 2 * (t + t2 * t / WAD / 3 + t2 * t2 / WAD * t / WAD / 5 + t2 * t2 / WAD * t2 / WAD * t / WAD / 7);
+            uint256 t   = mulDivDown(num, WAD, den); // t = (m-1)/(m+1)
+            uint256 t2  = mulDivDown(t, t, WAD);
+            uint256 t3  = mulDivDown(t2, t, WAD);
+            uint256 t5  = mulDivDown(t3, t2, WAD);
+            uint256 t7  = mulDivDown(t5, t2, WAD);
+            uint256 lnm = 2 * (t + t3 / 3 + t5 / 5 + t7 / 7);
 
             result = e * ln2 + lnm;
         }

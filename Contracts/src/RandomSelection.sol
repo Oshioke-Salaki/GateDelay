@@ -27,6 +27,10 @@ contract RandomSelection is Ownable {
     error RequestNotFound();
     error InvalidPopulation();
     error NothingToRequest();
+    error CoordinatorNotSet();
+    error NotCoordinator();
+    error SnapshotMissing();
+    error SnapshotSuperseded();
 
     // -------------------- Types --------------------
     struct Population {
@@ -41,6 +45,8 @@ contract RandomSelection is Ownable {
         bool withReplacement;
         bool fulfilled;
         uint256 randomSeed;
+        uint256 snapshotVersion;
+        bool exists;
     }
 
     struct SelectionHistory {
@@ -48,6 +54,7 @@ contract RandomSelection is Ownable {
         uint256 requestId;
         uint256 selectionCount;
         uint256 randomSeed;
+        uint256 snapshotVersion;
         uint256[] selectedIndices;
         address[] selectedValues;
     }
@@ -66,6 +73,18 @@ contract RandomSelection is Ownable {
     // requestId => history
     mapping(uint256 => SelectionHistory) private _history;
 
+    // populationRoundId => current snapshot version (incremented on each setPopulation)
+    mapping(uint256 => uint256) private _populationVersion;
+
+    // populationRoundId => snapshotVersion => members snapshot
+    mapping(uint256 => mapping(uint256 => address[])) private _populationSnapshots;
+
+    // requestId => snapshot version bound at request time
+    mapping(uint256 => uint256) private _requestSnapshotVersion;
+
+    // configured randomness coordinator
+    address public coordinator;
+
     uint256 public nextRequestId = 1;
 
     constructor() Ownable(msg.sender) {}
@@ -74,6 +93,19 @@ contract RandomSelection is Ownable {
     event PopulationSet(uint256 indexed populationRoundId, uint256 size);
     event SelectionRequested(uint256 indexed requestId, uint256 indexed populationRoundId, uint256 selectionCount);
     event SelectionFulfilled(uint256 indexed requestId, uint256 indexed populationRoundId, uint256 randomSeed);
+    event CoordinatorSet(address indexed coordinator);
+
+    // -------------------- Admin: Coordinator --------------------
+
+    /// @notice Sets the randomness coordinator authorized to fulfill requests.
+    /// @param newCoordinator Address of the coordinator contract.
+    /// @dev Access: Caller must be the contract owner.
+    /// @dev Reverts: `ZeroPopulation` if `newCoordinator == address(0)` is true.
+    function setCoordinator(address newCoordinator) external onlyOwner {
+        if (newCoordinator == address(0)) revert ZeroPopulation();
+        coordinator = newCoordinator;
+        emit CoordinatorSet(newCoordinator);
+    }
 
     // -------------------- Admin: Population --------------------
 
@@ -90,6 +122,7 @@ contract RandomSelection is Ownable {
             p.members.push(members[i]);
         }
         p.exists = true;
+        _populationVersion[populationRoundId] += 1;
         emit PopulationSet(populationRoundId, members.length);
     }
 
@@ -138,44 +171,58 @@ contract RandomSelection is Ownable {
 
         requestId = nextRequestId++;
 
+        uint256 snapshotVersion = _populationVersion[populationRoundId];
+        address[] storage snapshot = _populationSnapshots[populationRoundId][snapshotVersion];
+        delete snapshot;
+        for (uint256 i = 0; i < size; i++) {
+            snapshot.push(p.members[i]);
+        }
+        _requestSnapshotVersion[requestId] = snapshotVersion;
+
         _requests[requestId] = Request({
             populationRoundId: populationRoundId,
             selectionCount: selectionCount,
             withReplacement: withReplacement,
             fulfilled: false,
-            randomSeed: 0
+            randomSeed: 0,
+            snapshotVersion: snapshotVersion,
+            exists: true
         });
 
         emit SelectionRequested(requestId, populationRoundId, selectionCount);
     }
 
     /// @notice VRF callback entrypoint.
-    /// @dev Tests call this directly.
+    /// @dev Callable only by the configured coordinator.
     /// @param requestId Identifier of the relevant request.
     /// @param randomSeed Numeric random seed used by this operation.
-    /// @dev Access: Caller must be the contract owner.
-    /// @dev Reverts: `RequestNotFound` if `req.populationRoundId == 0 && req.selectionCount == 0 &&
-    ///     !req.fulfilled` is true. `RequestAlreadyFulfilled` if `req.fulfilled` is true.
-    ///     `ZeroPopulation` if `size == 0` is true.
-    function fulfillRandomWords(uint256 requestId, uint256 randomSeed) external onlyOwner {
-        Request storage req = _requests[requestId];
-        if (req.populationRoundId == 0 && req.selectionCount == 0 && !req.fulfilled) {
-            revert RequestNotFound();
-        }
-        if (req.fulfilled) revert RequestAlreadyFulfilled();
-        if (randomSeed == 0) {
-            // Allow zero seed; fairness is still defined, but keep deterministic.
-        }
+    /// @dev Access: Caller must be the configured coordinator.
+    /// @dev Reverts: `CoordinatorNotSet` if no coordinator is configured. `NotCoordinator` if the
+    ///     caller is not the coordinator. `RequestNotFound` if the request does not exist.
+    ///     `RequestAlreadyFulfilled` if the request was already fulfilled. `SnapshotMissing` if the
+    ///     request snapshot is missing. `SnapshotSuperseded` if the snapshot version no longer
+    ///     matches the request binding.
+    function fulfillRandomWords(uint256 requestId, uint256 randomSeed) external {
+        if (coordinator == address(0)) revert CoordinatorNotSet();
+        if (msg.sender != coordinator) revert NotCoordinator();
 
-        Population storage p = _populations[req.populationRoundId];
-        uint256 size = p.members.length;
+        Request storage req = _requests[requestId];
+        if (!req.exists) revert RequestNotFound();
+        if (req.fulfilled) revert RequestAlreadyFulfilled();
+
+        uint256 snapshotVersion = _requestSnapshotVersion[requestId];
+        if (snapshotVersion == 0 || snapshotVersion != req.snapshotVersion) revert SnapshotMissing();
+        if (snapshotVersion != _populationVersion[req.populationRoundId]) revert SnapshotSuperseded();
+
+        address[] storage snapshot = _populationSnapshots[req.populationRoundId][snapshotVersion];
+        uint256 size = snapshot.length;
         if (size == 0) revert ZeroPopulation();
 
         uint256 count = req.selectionCount;
         uint256[] memory indices = new uint256[](count);
         address[] memory values = new address[](count);
 
-        // Uniform selection over indices [0, size).
+        // Uniform selection over indices [0, size) of the request-time snapshot.
         // With replacement: independent draws.
         // Without replacement: not implemented; we still do with-replacement
         // to keep the function total and deterministic for this repo.
@@ -184,7 +231,7 @@ contract RandomSelection is Ownable {
             uint256 r = uint256(keccak256(abi.encode(randomSeed, req.populationRoundId, requestId, i)));
             uint256 idx = r % size;
             indices[i] = idx;
-            values[i] = p.members[idx];
+            values[i] = snapshot[idx];
         }
 
         req.fulfilled = true;
@@ -195,6 +242,7 @@ contract RandomSelection is Ownable {
         h.requestId = requestId;
         h.selectionCount = count;
         h.randomSeed = randomSeed;
+        h.snapshotVersion = snapshotVersion;
         h.selectedIndices = indices;
         h.selectedValues = values;
 
@@ -212,6 +260,7 @@ contract RandomSelection is Ownable {
     /// @return withReplacement with replacement produced by the operation.
     /// @return fulfilled fulfilled produced by the operation.
     /// @return randomSeed random seed produced by the operation.
+    /// @return snapshotVersion Population snapshot version bound at request time.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getRequest(uint256 requestId)
         external
@@ -221,11 +270,19 @@ contract RandomSelection is Ownable {
             uint256 selectionCount,
             bool withReplacement,
             bool fulfilled,
-            uint256 randomSeed
+            uint256 randomSeed,
+            uint256 snapshotVersion
         )
     {
         Request storage req = _requests[requestId];
-        return (req.populationRoundId, req.selectionCount, req.withReplacement, req.fulfilled, req.randomSeed);
+        return (
+            req.populationRoundId,
+            req.selectionCount,
+            req.withReplacement,
+            req.fulfilled,
+            req.randomSeed,
+            req.snapshotVersion
+        );
     }
 
     /// @notice Executes selectionHistoryCount.
@@ -250,6 +307,7 @@ contract RandomSelection is Ownable {
     /// @return populationRoundId Identifier of the relevant population round.
     /// @return selectionCount Number of items tracked by the contract.
     /// @return randomSeed random seed produced by the operation.
+    /// @return snapshotVersion Population snapshot version used for this selection.
     /// @return selectedIndices selected indices produced by the operation.
     /// @return selectedValues selected values produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
@@ -261,13 +319,21 @@ contract RandomSelection is Ownable {
             uint256 populationRoundId,
             uint256 selectionCount,
             uint256 randomSeed,
+            uint256 snapshotVersion,
             uint256[] memory selectedIndices,
             address[] memory selectedValues
         )
     {
         SelectionHistory storage h = _history[requestId];
         if (h.requestId == 0 && h.selectionCount == 0) revert NothingToRequest();
-        return (h.populationRoundId, h.selectionCount, h.randomSeed, h.selectedIndices, h.selectedValues);
+        return (
+            h.populationRoundId,
+            h.selectionCount,
+            h.randomSeed,
+            h.snapshotVersion,
+            h.selectedIndices,
+            h.selectedValues
+        );
     }
 
 
