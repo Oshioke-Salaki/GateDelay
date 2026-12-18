@@ -224,9 +224,11 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     // User actions
     // -------------------------------------------------------------------------
 
-    /// @notice Submit a withdrawal request. The caller must either be the
-    ///         authorized vault or hold proven withdrawal entitlement that is
-    ///         atomically reserved via the entitlement source.
+    /// @notice Submit a withdrawal request for the caller. The caller must
+    ///         hold proven withdrawal entitlement, which is atomically reserved
+    ///         via the entitlement source. The authorized vault itself may also
+    ///         call this, in which case the vault is the recipient; vault-
+    ///         originated requests on behalf of a user should use `requestFor`.
     /// @param token Token contract address used by the operation.
     /// @param amount Amount to process, in the relevant token units.
     /// @return id Identifier of the relevant .
@@ -236,10 +238,7 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     ///     true. `InsufficientEntitlement` if the reservation is short. `VaultNotSet` if no
     ///     entitlement source is configured for a non-vault caller.
     function request(IERC20 token, uint256 amount) external nonReentrant returns (uint256 id) {
-        if (address(token) == address(0)) revert ZeroAddress();
-        if (amount == 0) revert ZeroAmount();
-        if (!_supportedTokens[address(token)]) revert UnsupportedToken();
-        _probeToken(address(token));
+        _validateRequest(token, amount);
 
         uint256 reserved;
         if (msg.sender == _entitlementSource && _entitlementSource != address(0)) {
@@ -251,23 +250,33 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
             if (reserved < amount) revert InsufficientEntitlement();
         }
 
-        id = _nextId++;
-        _requests[id] = Request({
-            id: id,
-            user: msg.sender,
-            token: token,
-            amount: amount,
-            requestedAt: uint64(block.timestamp),
-            settledAt: 0,
-            status: Status.PENDING,
-            reserved: reserved
-        });
+        id = _enqueue(msg.sender, token, amount, reserved);
+    }
 
-        _queue.push(id);
-        _userRequests[msg.sender].push(id);
-        _pendingLiability[token] += amount;
+    /// @notice Submit a withdrawal request on behalf of `beneficiary`. Only the
+    ///         authorized vault (entitlement source) may call; it has already
+    ///         proven the beneficiary's entitlement. The request is recorded,
+    ///         cancellable and paid out to `beneficiary`, not to the vault.
+    /// @param beneficiary User who owns the request and receives the payout.
+    /// @param token Token contract address used by the operation.
+    /// @param amount Amount to process, in the relevant token units.
+    /// @return id Identifier of the created request.
+    /// @dev Access: Caller must be the authorized vault.
+    /// @dev Reverts: `NotAuthorizedVault` if the caller is not the entitlement source.
+    ///     `ZeroAddress` if `beneficiary` or `token` is zero. `ZeroAmount` if `amount == 0`.
+    ///     `UnsupportedToken` if `token` is not supported.
+    function requestFor(address beneficiary, IERC20 token, uint256 amount)
+        external
+        nonReentrant
+        returns (uint256 id)
+    {
+        if (_entitlementSource == address(0) || msg.sender != _entitlementSource) {
+            revert NotAuthorizedVault();
+        }
+        if (beneficiary == address(0)) revert ZeroAddress();
+        _validateRequest(token, amount);
 
-        emit WithdrawalRequested(id, msg.sender, address(token), amount);
+        id = _enqueue(beneficiary, token, amount, amount);
     }
 
     /// @notice Cancel a pending request. Only the original requester may call.
@@ -396,6 +405,38 @@ contract WithdrawalQueue is Ownable, ReentrancyGuard {
     // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------
+
+    /// @dev Shared input checks for `request` and `requestFor`.
+    function _validateRequest(IERC20 token, uint256 amount) internal view {
+        if (address(token) == address(0)) revert ZeroAddress();
+        if (amount == 0) revert ZeroAmount();
+        if (!_supportedTokens[address(token)]) revert UnsupportedToken();
+        _probeToken(address(token));
+    }
+
+    /// @dev Records a pending request owned by (and payable to) `user`.
+    function _enqueue(address user, IERC20 token, uint256 amount, uint256 reserved)
+        internal
+        returns (uint256 id)
+    {
+        id = _nextId++;
+        _requests[id] = Request({
+            id: id,
+            user: user,
+            token: token,
+            amount: amount,
+            requestedAt: uint64(block.timestamp),
+            settledAt: 0,
+            status: Status.PENDING,
+            reserved: reserved
+        });
+
+        _queue.push(id);
+        _userRequests[user].push(id);
+        _pendingLiability[token] += amount;
+
+        emit WithdrawalRequested(id, user, address(token), amount);
+    }
 
     /// @dev Reject tokens that do not behave like ERC20 (EOAs, reverting tokens).
     function _probeToken(address token) internal view {
