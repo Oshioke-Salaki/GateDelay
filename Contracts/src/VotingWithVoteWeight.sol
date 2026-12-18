@@ -6,6 +6,12 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {VoteWeight} from "./VoteWeight.sol";
 
+/// @dev Minimal checkpoint-capable token interface used to resolve historical
+///      balances when a VoteWeight snapshot is unavailable.
+interface ICheckpointToken {
+    function getPriorBalance(address account, uint256 blockNumber) external view returns (uint256);
+}
+
 /// @title VotingWithVoteWeight
 /// @notice Enhanced voting contract that integrates with VoteWeight system
 /// @dev Extends the original Voting contract with VoteWeight integration for advanced weight tracking
@@ -36,6 +42,7 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
         uint256 startTime;
         uint256 endTime;
         uint256 snapshotId; // VoteWeight snapshot for this proposal
+        uint256 snapshotBlock; // Token checkpoint block for this proposal
         uint256 forVotes;
         uint256 againstVotes;
         uint256 abstainVotes;
@@ -115,6 +122,7 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
             startTime: block.timestamp,
             endTime: block.timestamp + duration,
             snapshotId: snapshotId,
+            snapshotBlock: block.number,
             forVotes: 0,
             againstVotes: 0,
             abstainVotes: 0,
@@ -158,8 +166,10 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
         if (block.timestamp > p.endTime) revert VotingEnded();
         if (votes[proposalId][msg.sender].choice != VoteChoice.NONE) revert AlreadyVoted();
 
-        // Get weight from snapshot (prevents vote buying after proposal creation)
-        uint256 weight = voteWeight.getWeightAtSnapshot(p.snapshotId, msg.sender);
+        // Get weight from snapshot (prevents vote buying after proposal creation).
+        // Uses the O(1) maintained aggregate / snapshot lookup so high-fan-in
+        // delegates can vote within gas limits.
+        uint256 weight = _votingPowerAtSnapshot(p.snapshotId, p.snapshotBlock, msg.sender);
         if (weight == 0) revert ZeroVotingPower();
 
         votes[proposalId][msg.sender] = VoteRecord({choice: choice, weight: weight});
@@ -223,6 +233,7 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
     /// @return uint256 Current voting power
     /// @dev Access: No caller-specific access restriction is imposed.
     function getVotingPower(address account) public view returns (uint256) {
+        // Routed through VoteWeight's O(1) maintained aggregates; no per-delegator iteration.
         return voteWeight.getVotingWeight(account);
     }
 
@@ -233,7 +244,28 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
     /// @dev Access: No caller-specific access restriction is imposed.
     function getVotingPowerAtProposal(uint256 proposalId, address account) external view returns (uint256) {
         Proposal storage p = proposals[proposalId];
-        return voteWeight.getWeightAtSnapshot(p.snapshotId, account);
+        return _votingPowerAtSnapshot(p.snapshotId, p.snapshotBlock, account);
+    }
+
+    /// @dev Resolves voting power at a proposal snapshot using the O(1) VoteWeight
+    ///      snapshot lookup, falling back to the token's checkpointed balance at the
+    ///      proposal's snapshot block when the VoteWeight snapshot is unavailable.
+    function _votingPowerAtSnapshot(uint256 snapshotId, uint256 snapshotBlock, address account)
+        internal
+        view
+        returns (uint256)
+    {
+        uint256 weight = voteWeight.getWeightAtSnapshot(snapshotId, account);
+        if (weight != 0) return weight;
+
+        // Fallback: checkpoint-consistent token balance at the proposal snapshot block.
+        try ICheckpointToken(address(governanceToken)).getPriorBalance(account, snapshotBlock) returns (
+            uint256 priorBalance
+        ) {
+            return priorBalance;
+        } catch {
+            return 0;
+        }
     }
 
     /// @notice Returns the vote record of a voter for a proposal
@@ -297,6 +329,28 @@ contract VotingWithVoteWeight is Ownable, ReentrancyGuard {
     /// @dev Access: No caller-specific access restriction is imposed.
     function getDelegators(address delegatee) external view returns (address[] memory) {
         return voteWeight.getDelegators(delegatee);
+    }
+
+    /// @notice Returns a bounded page of delegators for a delegatee
+    /// @param delegatee Address associated with delegatee.
+    /// @param offset Starting index into the delegator set.
+    /// @param limit Maximum number of delegators to return.
+    /// @return page Bounded slice of delegators.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function getDelegatorsPaginated(address delegatee, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] memory all = voteWeight.getDelegators(delegatee);
+        if (offset >= all.length || limit == 0) return new address[](0);
+
+        uint256 remaining = all.length - offset;
+        uint256 count = remaining < limit ? remaining : limit;
+        page = new address[](count);
+        for (uint256 i = 0; i < count; i++) {
+            page[i] = all[offset + i];
+        }
     }
 
     /// @notice Returns weight change history for an account

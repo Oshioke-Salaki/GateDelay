@@ -215,11 +215,7 @@ contract VoteWeight is Ownable, ReentrancyGuard {
         }
 
         // Update total voting weight
-        if (newWeight > oldWeight) {
-            totalVotingWeight += (newWeight - oldWeight);
-        } else {
-            totalVotingWeight -= (oldWeight - newWeight);
-        }
+        _adjustTotalVotingWeight(oldWeight, newWeight);
 
         // Record weight change
         _recordWeightChange(account, oldWeight, newWeight, ChangeReason.BALANCE_CHANGE);
@@ -325,11 +321,13 @@ contract VoteWeight is Ownable, ReentrancyGuard {
         delegatedWeightGiven[delegator] = amount;
         currentWeight[delegator] = baseWeight[delegator] + delegatedWeightReceived[delegator] - amount;
 
-        // Update delegatee's weights
+        // Update delegatee's weights incrementally (O(1), independent of fan-in)
         uint256 oldDelegateeWeight = currentWeight[delegatee];
         delegatedWeightReceived[delegatee] += amount;
         currentWeight[delegatee] =
             baseWeight[delegatee] + delegatedWeightReceived[delegatee] - delegatedWeightGiven[delegatee];
+        _adjustTotalVotingWeight(oldDelegateeWeight, currentWeight[delegatee]);
+        _adjustTotalVotingWeight(oldDelegatorWeight, currentWeight[delegator]);
 
         // Update delegation tracking
         currentDelegation[delegator] = delegatee;
@@ -384,13 +382,15 @@ contract VoteWeight is Ownable, ReentrancyGuard {
         delegatedWeightGiven[delegator] = 0;
         currentWeight[delegator] = baseWeight[delegator] + delegatedWeightReceived[delegator];
 
-        // Update delegatee's weights
+        // Update delegatee's weights incrementally (O(1), independent of fan-in)
         uint256 oldDelegateeWeight = currentWeight[delegatee];
         if (delegatedWeightReceived[delegatee] >= amount) {
             delegatedWeightReceived[delegatee] -= amount;
         }
         currentWeight[delegatee] =
             baseWeight[delegatee] + delegatedWeightReceived[delegatee] - delegatedWeightGiven[delegatee];
+        _adjustTotalVotingWeight(oldDelegateeWeight, currentWeight[delegatee]);
+        _adjustTotalVotingWeight(oldDelegatorWeight, currentWeight[delegator]);
 
         // Update delegation tracking
         currentDelegation[delegator] = address(0);
@@ -422,6 +422,17 @@ contract VoteWeight is Ownable, ReentrancyGuard {
             _weightDelta(currentWeight[delegatee], oldDelegateeWeight),
             ChangeReason.DELEGATION_REMOVED
         );
+    }
+
+    /// @dev Apply a weight transition to the global total in O(1).
+    /// @param oldWeight_ The weight before the change.
+    /// @param newWeight_ The weight after the change.
+    function _adjustTotalVotingWeight(uint256 oldWeight_, uint256 newWeight_) private {
+        if (newWeight_ > oldWeight_) {
+            totalVotingWeight += (newWeight_ - oldWeight_);
+        } else if (oldWeight_ > newWeight_) {
+            totalVotingWeight -= (oldWeight_ - newWeight_);
+        }
     }
 
     /// @dev Signed difference between two weights.
@@ -667,6 +678,9 @@ contract VoteWeight is Ownable, ReentrancyGuard {
     /// @param account Account to query
     /// @return uint256 Current voting weight
     /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev O(1): reads the incrementally maintained aggregate rather than
+    ///      iterating over `delegators[account]`, so high-fan-in delegatees are
+    ///      not penalised.
     function getVotingWeight(address account) external view returns (uint256) {
         return currentWeight[account];
     }
@@ -700,8 +714,46 @@ contract VoteWeight is Ownable, ReentrancyGuard {
     /// @param delegatee Address to query
     /// @return address[] Array of delegators
     /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Unbounded: for high-fan-in delegatees this can exceed the block gas
+    ///      limit. Prefer {getDelegatorsPaginated} for large lists.
     function getDelegators(address delegatee) external view returns (address[] memory) {
         return delegators[delegatee];
+    }
+
+    /// @notice Get a bounded page of delegators for a delegatee
+    /// @param delegatee Address to query
+    /// @param offset Starting index into the delegators array
+    /// @param limit Maximum number of delegators to return
+    /// @return page Slice of delegators, at most `limit` entries
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function getDelegatorsPaginated(address delegatee, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage dels = delegators[delegatee];
+        uint256 length = dels.length;
+        if (offset >= length || limit == 0) {
+            return new address[](0);
+        }
+
+        uint256 end = offset + limit;
+        if (end > length) {
+            end = length;
+        }
+
+        page = new address[](end - offset);
+        for (uint256 i = offset; i < end; i++) {
+            page[i - offset] = dels[i];
+        }
+    }
+
+    /// @notice Get the number of delegators for a delegatee
+    /// @param delegatee Address to query
+    /// @return uint256 Number of delegators
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function getDelegatorCount(address delegatee) external view returns (uint256) {
+        return delegators[delegatee].length;
     }
 
     /// @notice Get number of checkpoints for an account
