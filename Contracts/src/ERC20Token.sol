@@ -25,6 +25,13 @@ contract ERC20Token {
         0x6e71edae12b1b97f4d1f60370fef10105fa2faae0126114a169c64845d6126c9;
     mapping(address => uint256) public nonces;
 
+    // ── Checkpoints ───────────────────────────────────────────────────────────
+    struct Checkpoint {
+        uint256 fromBlock;
+        uint256 balance;
+    }
+    mapping(address => Checkpoint[]) private checkpoints;
+
     // ── Events ────────────────────────────────────────────────────────────────
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
@@ -211,17 +218,48 @@ contract ERC20Token {
         owner = newOwner;
     }
 
+    // ── Checkpoint queries ────────────────────────────────────────────────────
+    /// @notice Returns the number of checkpoints recorded for `account`.
+    function numCheckpoints(address account) external view returns (uint256) {
+        return checkpoints[account].length;
+    }
+
+    /// @notice Returns the balance of `account` effective at or before `blockNumber`.
+    /// @dev Returns 0 if no checkpoint exists at or before `blockNumber`.
+    function getPriorBalance(address account, uint256 blockNumber) external view returns (uint256) {
+        Checkpoint[] storage cps = checkpoints[account];
+        uint256 len = cps.length;
+        if (len == 0) return 0;
+        if (cps[len - 1].fromBlock <= blockNumber) return cps[len - 1].balance;
+        if (cps[0].fromBlock > blockNumber) return 0;
+
+        uint256 low = 0;
+        uint256 high = len - 1;
+        while (low < high) {
+            uint256 mid = (low + high + 1) / 2;
+            if (cps[mid].fromBlock <= blockNumber) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return cps[low].balance;
+    }
+
     // ── Internal helpers ──────────────────────────────────────────────────────
     function _transfer(address from, address to, uint256 value) internal {
         if (balanceOf[from] < value) revert InsufficientBalance();
         balanceOf[from] -= value;
         balanceOf[to]   += value;
+        _writeCheckpoint(from, balanceOf[from]);
+        _writeCheckpoint(to, balanceOf[to]);
         emit Transfer(from, to, value);
     }
 
     function _mint(address to, uint256 amount) internal {
         totalSupply     += amount;
         balanceOf[to]   += amount;
+        _writeCheckpoint(to, balanceOf[to]);
         emit Transfer(address(0), to, amount);
     }
 
@@ -229,6 +267,17 @@ contract ERC20Token {
         if (balanceOf[from] < amount) revert InsufficientBalance();
         balanceOf[from] -= amount;
         totalSupply     -= amount;
+        _writeCheckpoint(from, balanceOf[from]);
         emit Transfer(from, address(0), amount);
+    }
+
+    function _writeCheckpoint(address account, uint256 newBalance) internal {
+        Checkpoint[] storage cps = checkpoints[account];
+        uint256 len = cps.length;
+        if (len > 0 && cps[len - 1].fromBlock == block.number) {
+            cps[len - 1].balance = newBalance;
+        } else {
+            cps.push(Checkpoint({fromBlock: block.number, balance: newBalance}));
+        }
     }
 }

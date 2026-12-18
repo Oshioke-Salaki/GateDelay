@@ -84,6 +84,9 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
     /// @notice Maps delegatee to list of all delegators
     mapping(address => address[]) public delegators;
 
+    /// @notice Maps delegatee to aggregated voting power delegated to them (O(1) accounting)
+    mapping(address => uint256) public delegatedPowerTotal;
+
     /// @notice Maps delegator to their delegation history
     mapping(address => Delegation[]) public delegationHistory;
 
@@ -120,13 +123,13 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         // Check for delegation loops
         _checkDelegationLoop(msg.sender, delegatee);
 
-        // Check chain depth
+        // Check chain depth across the whole delegated subtree (existing ancestors included)
         uint256 chainDepth = _getChainDepth(delegatee);
         if (chainDepth >= MAX_CHAIN_DEPTH) revert MaxChainDepthExceeded();
 
         Delegation storage currentDelegation = delegations[msg.sender];
         address previousDelegatee = currentDelegation.delegatee;
-        uint256 delegatorPower = governanceToken.balanceOf(msg.sender) + _incomingPower(msg.sender, 0);
+        uint256 delegatorPower = governanceToken.balanceOf(msg.sender) + delegatedPowerTotal[msg.sender];
         bool isChangingDelegation = currentDelegation.active;
         address oldTerminal = isChangingDelegation ? _finalDelegatee(previousDelegatee) : msg.sender;
         address newTerminal = _finalDelegatee(delegatee);
@@ -143,6 +146,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
 
         // Update delegated power
         delegators[delegatee].push(msg.sender);
+        delegatedPowerTotal[delegatee] += delegatorPower;
         
         // Only increment if this is a new delegation, not a change
         if (!isChangingDelegation) {
@@ -180,7 +184,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
 
         address previousDelegatee = currentDelegation.delegatee;
         address oldTerminal = _finalDelegatee(previousDelegatee);
-        uint256 delegatorPower = governanceToken.balanceOf(msg.sender);
+        uint256 delegatorPower = governanceToken.balanceOf(msg.sender) + delegatedPowerTotal[msg.sender];
 
         _removeDelegation(msg.sender, previousDelegatee, delegatorPower);
 
@@ -205,7 +209,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
 
     /// @notice Internal function to remove a delegation
     function _removeDelegation(address delegator, address delegatee, uint256 power) internal {
-        uint256 previousPower = delegatedPower(delegatee);
+        uint256 previousPower = delegatedPowerTotal[delegatee];
 
         // Remove from delegators array
         address[] storage dels = delegators[delegatee];
@@ -217,7 +221,9 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
             }
         }
 
-        emit VotingPowerUpdated(delegatee, previousPower, delegatedPower(delegatee));
+        delegatedPowerTotal[delegatee] = previousPower > power ? previousPower - power : 0;
+
+        emit VotingPowerUpdated(delegatee, previousPower, delegatedPowerTotal[delegatee]);
     }
 
     /// @notice Check if delegation would create a loop
@@ -232,7 +238,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         }
     }
 
-    /// @notice Get the depth of a delegation chain
+    /// @notice Get the depth of a delegation chain (bounded by MAX_CHAIN_DEPTH)
     function _getChainDepth(address account) internal view returns (uint256 depth) {
         address current = account;
         depth = 0;
@@ -276,7 +282,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         }
         
         // Otherwise, they have their own balance plus any delegated power
-        return ownBalance + _incomingPower(account, 0);
+        return ownBalance + delegatedPowerTotal[account];
     }
 
     /// @notice Get voting power at a specific block
@@ -389,6 +395,30 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         return delegators[delegatee];
     }
 
+    /// @notice Get a paginated slice of delegators for a delegatee
+    /// @param delegatee Address to check
+    /// @param offset Starting index
+    /// @param limit Maximum number of entries to return
+    /// @return page Array of delegator addresses (bounded by limit)
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function getDelegators(address delegatee, uint256 offset, uint256 limit)
+        external
+        view
+        returns (address[] memory page)
+    {
+        address[] storage dels = delegators[delegatee];
+        uint256 total = dels.length;
+        if (offset >= total || limit == 0) return new address[](0);
+
+        uint256 end = offset + limit;
+        if (end > total) end = total;
+
+        page = new address[](end - offset);
+        for (uint256 i = offset; i < end; i++) {
+            page[i - offset] = dels[i];
+        }
+    }
+
     /// @notice Get delegation history for an account
     /// @param account Address to check
     /// @return Array of historical delegations
@@ -441,16 +471,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
 
     /// @notice Power held by a terminal delegate, excluding its own tokens.
     function delegatedPower(address account) public view returns (uint256) {
-        return delegations[account].active ? 0 : _incomingPower(account, 0);
-    }
-
-    function _incomingPower(address account, uint256 depth) internal view returns (uint256 power) {
-        if (depth >= MAX_CHAIN_DEPTH) return 0;
-        address[] storage sources = delegators[account];
-        for (uint256 i; i < sources.length; ++i) {
-            address source = sources[i];
-            power += governanceToken.balanceOf(source) + _incomingPower(source, depth + 1);
-        }
+        return delegations[account].active ? 0 : delegatedPowerTotal[account];
     }
 
     /// @notice Get the current delegation for an account

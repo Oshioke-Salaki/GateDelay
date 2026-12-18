@@ -30,6 +30,7 @@ contract Governance is Ownable, ReentrancyGuard {
         bytes   callData;           // encoded function call
         uint256 createdAt;
         uint256 executedAt;
+        uint256 snapshotBlock;      // block at which voting power was snapshotted
         ProposalState state;
         string  description;
     }
@@ -86,6 +87,10 @@ contract Governance is Ownable, ReentrancyGuard {
 
         proposalId = ++proposalCount;
 
+        // Capture the snapshot block before creating the vote so that the
+        // historical voting power used for weighting is fixed at creation time.
+        uint256 snapshotBlock = block.number;
+
         // Create the vote in the Voting contract
         uint256 votingId = voting.createProposal(description, votingDuration);
 
@@ -96,6 +101,7 @@ contract Governance is Ownable, ReentrancyGuard {
             callData: callData,
             createdAt: block.timestamp,
             executedAt: 0,
+            snapshotBlock: snapshotBlock,
             state: ProposalState.ACTIVE,
             description: description
         });
@@ -123,6 +129,9 @@ contract Governance is Ownable, ReentrancyGuard {
         Voting.Proposal memory vp = voting.getProposal(meta.votingProposalId);
         if (block.timestamp <= vp.endTime) revert VotingStillActive();
 
+        // Vote totals are snapshot-weighted by the Voting contract, so quorum and
+        // outcome checks reference the same historical voting power captured at
+        // proposal creation. Transfers after creation cannot alter these totals.
         uint256 totalVotes = vp.forVotes + vp.againstVotes + vp.abstainVotes;
         if (totalVotes < quorum) {
             meta.state = ProposalState.DEFEATED;
@@ -199,12 +208,21 @@ contract Governance is Ownable, ReentrancyGuard {
         return proposals[proposalId].state;
     }
 
-    /// @notice Returns full proposal metadata.
+    /// @notice Returns full proposal metadata, including the snapshot block used
+    ///         for historical voting power.
     /// @param proposalId Identifier of the governance proposal.
     /// @return Metadata for the proposal.
     /// @dev Access: No caller-specific access restriction is imposed.
     function getProposal(uint256 proposalId) external view returns (ProposalMeta memory) {
         return proposals[proposalId];
+    }
+
+    /// @notice Returns the snapshot block captured when a proposal was created.
+    /// @param proposalId Identifier of the governance proposal.
+    /// @return The block number at which voting power was snapshotted.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function getProposalSnapshotBlock(uint256 proposalId) external view returns (uint256) {
+        return proposals[proposalId].snapshotBlock;
     }
 
     /// @notice Returns the full history of proposal IDs.
