@@ -11,6 +11,33 @@ export interface TrackedTransaction {
   chainId?: number;
 }
 
+const DEFAULT_EXPLORER_BASE_URL = "https://etherscan.io";
+
+const EXPLORER_BASE_URLS: Record<number, string> = {
+  1: "https://etherscan.io",
+  10: "https://optimistic.etherscan.io",
+  56: "https://bscscan.com",
+  137: "https://polygonscan.com",
+  8453: "https://basescan.org",
+  42161: "https://arbiscan.io",
+  43114: "https://snowtrace.io",
+  11155111: "https://sepolia.etherscan.io",
+};
+
+export function getExplorerBaseUrl(chainId?: number): string {
+  if (chainId && EXPLORER_BASE_URLS[chainId]) {
+    return EXPLORER_BASE_URLS[chainId];
+  }
+  return DEFAULT_EXPLORER_BASE_URL;
+}
+
+export function getTransactionExplorerUrl(
+  hash: `0x${string}`,
+  chainId?: number
+): string {
+  return `${getExplorerBaseUrl(chainId)}/tx/${hash}`;
+}
+
 const STORAGE_KEY = "gate_delay_txs";
 
 export function useTransactionTracker(includeArchive = false) {
@@ -53,14 +80,16 @@ export function useTransactionTracker(includeArchive = false) {
     };
   }, [loadTransactions]);
 
-  const addTransaction = useCallback((hash: `0x${string}`, description: string) => {
+  const addTransaction = useCallback((hash: `0x${string}`, description: string, txChainId?: number) => {
     if (!address || !chainId) return;
-    
+
+    const resolvedChainId = txChainId ?? chainId;
+
     const newTx: TrackedTransaction = {
       hash,
       description,
       timestamp: Date.now(),
-      chainId,
+      chainId: resolvedChainId,
     };
 
     setTransactions(prev => {
@@ -96,23 +125,33 @@ export function useTransactionTracker(includeArchive = false) {
     localStorage.removeItem(`${STORAGE_KEY}_archive_${chainId}_${address}`);
   }, [address, chainId, includeArchive]);
 
+  const getExplorerUrl = useCallback(
+    (tx: TrackedTransaction) => getTransactionExplorerUrl(tx.hash, tx.chainId ?? chainId),
+    [chainId]
+  );
+
   return {
     transactions,
     addTransaction,
     removeTransaction,
     clearTransactions,
+    getExplorerUrl,
     refresh: loadTransactions
   };
 }
 
-export function useTrackTransaction(hash: `0x${string}` | undefined, description: string) {
+export function useTrackTransaction(
+  hash: `0x${string}` | undefined,
+  description: string,
+  txChainId?: number
+) {
   const { addTransaction } = useTransactionTracker();
 
   useEffect(() => {
     if (hash) {
-      addTransaction(hash, description);
+      addTransaction(hash, description, txChainId);
     }
-  }, [addTransaction, description, hash]);
+  }, [addTransaction, description, hash, txChainId]);
 }
 
 export interface GasEstimateResult {

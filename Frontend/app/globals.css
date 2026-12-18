@@ -74,3 +74,43 @@ select:focus-visible {
 .animate-flash-red {
   animation: flash-red 0.5s ease-in-out;
 }
+
+/* Reduced motion: honor OS preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  body {
+    transition: none;
+  }
+
+  .animate-flash-green,
+  .animate-flash-red {
+    animation: none;
+  }
+}
+
+/* Reduced motion: honor application setting */
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+[data-reduced-motion="true"] body {
+  transition: none;
+}
+
+[data-reduced-motion="true"] .animate-flash-green,
+[data-reduced-motion="true"] .animate-flash-red {
+  animation: none;
+}

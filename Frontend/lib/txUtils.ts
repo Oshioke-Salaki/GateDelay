@@ -12,12 +12,34 @@ export function truncateTxHash(hash: string): string {
   return `${hash.slice(0, 8)}…${hash.slice(-6)}`;
 }
 
+/** Known chain IDs mapped to their block explorer base URLs. */
+const CHAIN_EXPLORER_URLS: Record<number, string> = {
+  1: "https://etherscan.io",
+  10: "https://optimistic.etherscan.io",
+  56: "https://bscscan.com",
+  137: "https://polygonscan.com",
+  8453: "https://basescan.org",
+  42161: "https://arbiscan.io",
+  43114: "https://snowtrace.io",
+  5000: "https://explorer.mantle.xyz",
+  5001: "https://explorer.testnet.mantle.xyz",
+};
+
 /**
- * Build a Mantle explorer URL for a transaction hash.
- * Falls back to the staging explorer when NEXT_PUBLIC_EXPLORER_URL is absent.
+ * Build an explorer URL for a transaction hash.
+ *
+ * When a chain ID is provided it is mapped to that chain's explorer so links
+ * reflect the transaction's recorded chain rather than the currently selected
+ * wallet network. Falls back to NEXT_PUBLIC_EXPLORER_URL (or the default
+ * Mantle explorer) only when the chain is missing or unknown.
  */
-export function explorerTxUrl(hash: string): string {
+export function explorerTxUrl(hash: string, chainId?: number): string {
+  const chainBase =
+    typeof chainId === "number" && Number.isFinite(chainId)
+      ? CHAIN_EXPLORER_URLS[chainId]
+      : undefined;
   const base =
+    chainBase ??
     process.env.NEXT_PUBLIC_EXPLORER_URL?.replace(/\/+$/, "") ??
     "https://explorer.mantle.xyz";
   return `${base}/tx/${hash}`;
