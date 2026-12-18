@@ -174,3 +174,54 @@ export function useFeePolicy(): FeePolicy {
 
     return feePolicy;
 }
+
+// ─── useReducedMotionSetting Hook ─────────────────────────────────────────────
+
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+
+function getSystemPrefersReducedMotion(): boolean {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+        return false;
+    }
+    return window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+/**
+ * Returns a single boolean indicating whether motion should be reduced for live
+ * financial widgets (price flashes, chart transitions, animated counters).
+ *
+ * Motion is reduced when either the application setting `display.animationsEnabled`
+ * is disabled or the operating system requests reduced motion.
+ */
+export function useReducedMotionSetting(): boolean {
+    const { settings } = useSettings();
+    const animationsEnabled = settings?.display?.animationsEnabled ?? true;
+
+    const [systemPrefersReducedMotion, setSystemPrefersReducedMotion] = useState<boolean>(() =>
+        getSystemPrefersReducedMotion()
+    );
+
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+            return;
+        }
+
+        const mediaQuery = window.matchMedia(REDUCED_MOTION_QUERY);
+        const handleChange = (event: MediaQueryListEvent) => {
+            setSystemPrefersReducedMotion(event.matches);
+        };
+
+        setSystemPrefersReducedMotion(mediaQuery.matches);
+
+        if (typeof mediaQuery.addEventListener === "function") {
+            mediaQuery.addEventListener("change", handleChange);
+            return () => mediaQuery.removeEventListener("change", handleChange);
+        }
+
+        // Legacy Safari fallback
+        mediaQuery.addListener(handleChange);
+        return () => mediaQuery.removeListener(handleChange);
+    }, []);
+
+    return !animationsEnabled || systemPrefersReducedMotion;
+}

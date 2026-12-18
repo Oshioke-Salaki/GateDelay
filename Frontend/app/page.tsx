@@ -6,6 +6,156 @@ import QuickTradeWidget from "../components/trade/QuickTradeWidget";
 import { formatOdds, formatVolume } from "@/lib/formatters";
 import { Compass, Search } from "lucide-react";
 
+/**
+ * Reusable accessible data table for analytics charts.
+ * Renders the same series, filters, and units as a chart using proper
+ * table semantics (caption, column headers, row headers) so screen reader
+ * users get an equivalent tabular alternative.
+ */
+export type AnalyticsTableColumn = {
+  key: string;
+  label: string;
+  /** Optional unit label appended to the header, e.g. "Volume (USD)" */
+  unit?: string;
+  align?: "left" | "right" | "center";
+};
+
+export type AnalyticsTableRow = Record<string, string | number | null | undefined>;
+
+export type AnalyticsDataTableProps = {
+  /** Accessible caption describing the table and its active filters */
+  caption: string;
+  columns: AnalyticsTableColumn[];
+  rows: AnalyticsTableRow[];
+  /** Key of the column used as the row header (first column by default) */
+  rowHeaderKey?: string;
+  /** Optional formatter per column key for consistent unit formatting */
+  formatters?: Record<string, (value: string | number | null | undefined) => string>;
+  /** Optional description of the active filters applied to the series */
+  filtersSummary?: string;
+  className?: string;
+};
+
+export function AnalyticsDataTable({
+  caption,
+  columns,
+  rows,
+  rowHeaderKey,
+  formatters,
+  filtersSummary,
+  className,
+}: AnalyticsDataTableProps) {
+  const headerKey = rowHeaderKey ?? columns[0]?.key;
+
+  const formatCell = (key: string, value: string | number | null | undefined) => {
+    if (value === null || value === undefined) return "—";
+    const formatter = formatters?.[key];
+    return formatter ? formatter(value) : String(value);
+  };
+
+  return (
+    <div className={className}>
+      <table className="w-full text-sm border-collapse">
+        <caption className="text-left text-xs mb-2" style={{ color: "var(--muted)" }}>
+          {caption}
+          {filtersSummary ? ` — Filters: ${filtersSummary}` : ""}
+        </caption>
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--border)" }}>
+            {columns.map((col) => (
+              <th
+                key={col.key}
+                scope="col"
+                className="px-3 py-2 font-semibold"
+                style={{
+                  color: "var(--foreground)",
+                  textAlign: col.align ?? "left",
+                }}
+              >
+                {col.label}
+                {col.unit ? ` (${col.unit})` : ""}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, rowIndex) => (
+            <tr
+              key={rowIndex}
+              style={{ borderBottom: "1px solid var(--border)" }}
+            >
+              {columns.map((col) => {
+                const isRowHeader = col.key === headerKey;
+                const cellClass = "px-3 py-2";
+                const cellStyle = {
+                  color: "var(--foreground)",
+                  textAlign: col.align ?? "left",
+                };
+                return isRowHeader ? (
+                  <th
+                    key={col.key}
+                    scope="row"
+                    className={cellClass}
+                    style={cellStyle}
+                  >
+                    {formatCell(col.key, row[col.key])}
+                  </th>
+                ) : (
+                  <td key={col.key} className={cellClass} style={cellStyle}>
+                    {formatCell(col.key, row[col.key])}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+          {rows.length === 0 && (
+            <tr>
+              <td
+                colSpan={columns.length}
+                className="px-3 py-4 text-center"
+                style={{ color: "var(--muted)" }}
+              >
+                No data available for the selected filters.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * Toggle wrapper that lets users switch between a chart and its accessible
+ * tabular alternative. The table is rendered alongside the chart when
+ * "Table" is selected.
+ */
+export function ChartWithTableToggle({
+  chart,
+  table,
+  label = "Analytics chart",
+}: {
+  chart: React.ReactNode;
+  table: React.ReactNode;
+  label?: string;
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-end gap-2">
+        <details className="text-xs" style={{ color: "var(--muted)" }}>
+          <summary className="cursor-pointer select-none">
+            View data table
+          </summary>
+          <div className="mt-2">{table}</div>
+        </details>
+      </div>
+      <div role="img" aria-label={label}>
+        {chart}
+      </div>
+    </div>
+  );
+}
+
 // Replace with a real API call (e.g. fetch /api/markets) once the backend
 // market-list endpoint is available.
 type HomeMarket = {

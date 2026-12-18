@@ -13,6 +13,38 @@ interface SessionData {
   createdAt: number;
 }
 
+// In-memory fallback used when browser storage is unavailable/blocked.
+let memorySession: SessionData | null = null;
+
+function readStoredSession(): SessionData | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SessionData;
+  } catch {
+    // Storage blocked or invalid data; fall back to memory-only mode.
+    return memorySession;
+  }
+}
+
+function writeStoredSession(data: SessionData): void {
+  memorySession = data;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(data));
+  } catch {
+    // Storage blocked; memory-only mode keeps the session usable.
+  }
+}
+
+function removeStoredSession(): void {
+  memorySession = null;
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage blocked; nothing to remove.
+  }
+}
+
 export function useWalletSession() {
   const { address, isConnected } = useAccount();
   const { disconnect } = useDisconnect();
@@ -27,12 +59,12 @@ export function useWalletSession() {
       expiresAt,
       createdAt: Date.now(),
     };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
+    writeStoredSession(newSession);
     setSession(newSession);
   }, []);
 
   const clearSession = useCallback(() => {
-    localStorage.removeItem(SESSION_KEY);
+    removeStoredSession();
     setSession(null);
     setIsRenewalNeeded(false);
     setTimeLeft(null);
@@ -46,17 +78,14 @@ export function useWalletSession() {
 
   useEffect(() => {
     if (isConnected && address) {
-      const existingSession = localStorage.getItem(SESSION_KEY);
-      if (existingSession) {
-        try {
-          const parsed = JSON.parse(existingSession) as SessionData;
-          if (parsed.walletAddress === address && parsed.expiresAt > Date.now()) {
-            setSession(parsed);
-            return;
-          }
-        } catch {
-          // invalid session, create new one
-        }
+      const parsed = readStoredSession();
+      if (
+        parsed &&
+        parsed.walletAddress === address &&
+        parsed.expiresAt > Date.now()
+      ) {
+        setSession(parsed);
+        return;
       }
       saveSession(address);
     } else {

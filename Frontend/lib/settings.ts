@@ -8,6 +8,70 @@ function reportError(message: string, error: unknown): void {
   try { console.error(message, error); } catch { /* Logging must not interrupt delivery. */ }
 }
 
+/**
+ * In-memory fallback used when browser storage is blocked (e.g. private mode,
+ * disabled cookies, or a throwing `localStorage` getter). Values written here
+ * live only for the lifetime of the page, which is what "session-only" means.
+ */
+const memoryStorage = new Map<string, string>();
+
+function getStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const storage = window.localStorage;
+    if (!storage) return null;
+    return storage;
+  } catch (error) {
+    reportError("Browser storage is unavailable", error);
+    return null;
+  }
+}
+
+/** Reads a value from localStorage, falling back to the in-memory store. */
+export function safeGetItem(key: string): string | null {
+  const storage = getStorage();
+  if (storage) {
+    try {
+      const value = storage.getItem(key);
+      if (value !== null) return value;
+    } catch (error) {
+      reportError("Failed to read from localStorage", error);
+    }
+  }
+  return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
+}
+
+/**
+ * Writes a value to localStorage and mirrors it in memory. Returns true only
+ * when the value was actually persisted to browser storage.
+ */
+export function safeSetItem(key: string, value: string): boolean {
+  memoryStorage.set(key, value);
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch (error) {
+    reportError("Failed to write to localStorage", error);
+    return false;
+  }
+}
+
+/** Removes a value from both localStorage and the in-memory store. */
+export function safeRemoveItem(key: string): boolean {
+  memoryStorage.delete(key);
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch (error) {
+    reportError("Failed to remove from localStorage", error);
+    return false;
+  }
+}
+
 export interface UserSettings {
   theme: Theme;
   language: string;
@@ -203,15 +267,21 @@ export class SettingsService {
 
   constructor() {
     if (typeof window !== "undefined") {
-      try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          this.settings = mergePersistedSettings(JSON.parse(stored));
-          this.persistenceStatus = "persisted";
-        }
-      } catch (e) {
+      const storage = getStorage();
+      if (!storage) {
+        // Storage is blocked: operate in memory-only mode and report it.
         this.persistenceStatus = "session-only";
-        reportError("Failed to load settings from localStorage", e);
+      } else {
+        try {
+          const stored = safeGetItem(STORAGE_KEY);
+          if (stored) {
+            this.settings = mergePersistedSettings(JSON.parse(stored));
+            this.persistenceStatus = "persisted";
+          }
+        } catch (e) {
+          this.persistenceStatus = "session-only";
+          reportError("Failed to load settings from localStorage", e);
+        }
       }
       this.registerStorageListener();
     }
@@ -304,14 +374,9 @@ export class SettingsService {
   }
 
   private saveAndNotify(): void {
-    let status: PersistenceStatus = "session-only";
-    try {
-      if (typeof window === "undefined") throw new Error("Browser storage is unavailable");
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
-      status = "persisted";
-    } catch (error) {
-      reportError("Failed to save settings to localStorage", error);
-    }
+    const status: PersistenceStatus = safeSetItem(STORAGE_KEY, JSON.stringify(this.settings))
+      ? "persisted"
+      : "session-only";
     if (status !== this.persistenceStatus) {
       this.persistenceStatus = status;
       this.persistenceListeners.forEach((listener) => this.notify(listener, status));
@@ -342,7 +407,8 @@ export class SettingsService {
       // Unrelated keys and non-localStorage areas (e.g. sessionStorage or
       // synthetic events without a storage area) must not trigger updates.
       if (event.key !== STORAGE_KEY) return;
-      if (event.storageArea !== window.localStorage) return;
+      const storage = getStorage();
+      if (!storage || event.storageArea !== storage) return;
 
       let next: UserSettings;
       if (event.newValue === null) {
