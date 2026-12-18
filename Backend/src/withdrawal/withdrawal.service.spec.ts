@@ -14,7 +14,10 @@ function mockConfigService(
   overrides: Record<string, string> = {},
 ): Partial<ConfigService> {
   return {
-    get: jest.fn((key: string, def?: unknown) => overrides[key] ?? def),
+    get: jest.fn(
+      (key: string, def?: unknown) =>
+        overrides[key] ?? (key === 'BLOCKCHAIN_CHAIN_ID' ? 1 : def),
+    ),
   };
 }
 
@@ -93,6 +96,7 @@ describe('WithdrawalService', () => {
     it('accepts a valid positive integer amount', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -104,6 +108,7 @@ describe('WithdrawalService', () => {
     it('rejects zero', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -115,6 +120,7 @@ describe('WithdrawalService', () => {
     it('rejects a negative amount string', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -126,6 +132,7 @@ describe('WithdrawalService', () => {
     it('rejects a fractional / decimal amount', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -137,6 +144,7 @@ describe('WithdrawalService', () => {
     it('rejects a non-canonical leading-zero string', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -148,6 +156,7 @@ describe('WithdrawalService', () => {
     it('rejects a hex-encoded amount', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -159,6 +168,7 @@ describe('WithdrawalService', () => {
     it('rejects an octal-style leading-zero amount', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -170,6 +180,7 @@ describe('WithdrawalService', () => {
     it('rejects a non-numeric string', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -182,6 +193,7 @@ describe('WithdrawalService', () => {
       const uint256Max = (2n ** 256n - 1n).toString();
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -194,6 +206,7 @@ describe('WithdrawalService', () => {
       const overflow = (2n ** 256n).toString();
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -206,6 +219,7 @@ describe('WithdrawalService', () => {
       const overflow = (2n ** 256n).toString();
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: TOKEN,
@@ -631,6 +645,7 @@ describe('WithdrawalService', () => {
 
       // Mock provider so confirmation tracking doesn't interfere.
       (service as any).provider = {
+        getNetwork: jest.fn().mockResolvedValue({ chainId: BigInt(CHAIN_ID) }),
         waitForTransaction: jest.fn().mockReturnValue(new Promise(() => {})),
       };
 
@@ -654,6 +669,7 @@ describe('WithdrawalService', () => {
   describe('initiateWithdrawal — core behaviour', () => {
     it('creates a pending native withdrawal record', () => {
       const result = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -668,6 +684,7 @@ describe('WithdrawalService', () => {
 
     it('creates a pending ERC-20 withdrawal record', () => {
       const result = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: TOKEN,
@@ -683,6 +700,7 @@ describe('WithdrawalService', () => {
     it('rejects self-transfers', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: FROM,
           tokenAddress: 'NATIVE',
@@ -694,6 +712,7 @@ describe('WithdrawalService', () => {
     it('rejects an invalid from-address', () => {
       expect(() =>
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: 'bad-address',
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -706,12 +725,14 @@ describe('WithdrawalService', () => {
   describe('listWithdrawals', () => {
     it('returns only withdrawals for the requesting user', () => {
       service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
         amount: AMOUNT,
       });
       service.initiateWithdrawal(OTHER_USER, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -725,6 +746,7 @@ describe('WithdrawalService', () => {
 
     it('filters by status when provided', () => {
       service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -743,6 +765,7 @@ describe('WithdrawalService', () => {
       // Create 3 withdrawals for the same user
       for (let i = 0; i < 3; i++) {
         service.initiateWithdrawal(USER_ID, {
+          chainId: CHAIN_ID,
           fromAddress: FROM,
           toAddress: TO,
           tokenAddress: 'NATIVE',
@@ -778,6 +801,7 @@ describe('WithdrawalService', () => {
   describe('cancelWithdrawal', () => {
     it('cancels a plain pending withdrawal', () => {
       const { withdrawalId } = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -790,6 +814,7 @@ describe('WithdrawalService', () => {
 
     it('throws when another user tries to cancel', () => {
       const { withdrawalId } = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -803,6 +828,7 @@ describe('WithdrawalService', () => {
 
     it('throws when cancelling an already cancelled withdrawal', () => {
       const { withdrawalId } = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -825,6 +851,7 @@ describe('WithdrawalService', () => {
   describe('submitTxHash', () => {
     it('updates status to submitted and sets txHash', async () => {
       const { withdrawalId } = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',
@@ -832,6 +859,7 @@ describe('WithdrawalService', () => {
       });
 
       (service as any).provider = {
+        getNetwork: jest.fn().mockResolvedValue({ chainId: BigInt(CHAIN_ID) }),
         waitForTransaction: jest.fn().mockReturnValue(new Promise(() => {})),
       };
 
@@ -845,6 +873,7 @@ describe('WithdrawalService', () => {
 
     it('throws when the withdrawal is not in pending state', async () => {
       const { withdrawalId } = service.initiateWithdrawal(USER_ID, {
+        chainId: CHAIN_ID,
         fromAddress: FROM,
         toAddress: TO,
         tokenAddress: 'NATIVE',

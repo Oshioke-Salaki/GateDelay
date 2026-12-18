@@ -7,28 +7,49 @@ const blockHash = `0x${'b'.repeat(64)}`;
 describe('Receipt evidence and persistence', () => {
   function setup() {
     const receipt = {
-      id: 'receipt', chainId: 5000, transactionHash: hash, eventIndex: -1,
-      userId: 'user', marketId: 'market', amount: 1, type: 'buy',
-      status: 'pending', timestamp: new Date(),
+      id: 'receipt',
+      chainId: 5000,
+      transactionHash: hash,
+      eventIndex: -1,
+      userId: 'user',
+      marketId: 'market',
+      amount: 1,
+      type: 'buy',
+      status: 'pending',
+      timestamp: new Date(),
     };
     const evidence = {
-      hash, blockHash, blockNumber: 10, status: 1,
-      gasUsed: BigInt('9007199254740993'), gasPrice: BigInt('123456789012345678'), logs: [],
+      hash,
+      blockHash,
+      blockNumber: 10,
+      status: 1,
+      gasUsed: BigInt('9007199254740993'),
+      gasPrice: BigInt('123456789012345678'),
+      logs: [],
     };
     const provider = {
       getNetwork: jest.fn().mockResolvedValue({ chainId: BigInt(5000) }),
       getTransactionReceipt: jest.fn().mockResolvedValue(evidence),
-      getBlock: jest.fn().mockResolvedValue({ hash: blockHash, timestamp: 100 }),
+      getBlock: jest
+        .fn()
+        .mockResolvedValue({ hash: blockHash, timestamp: 100 }),
       getBlockNumber: jest.fn().mockResolvedValue(14),
     };
     const model = {
-      findOne: jest.fn().mockReturnValue({ lean: () => ({ exec: async () => receipt }) }),
+      findOne: jest
+        .fn()
+        .mockReturnValue({ lean: () => ({ exec: async () => receipt }) }),
       findOneAndUpdate: jest.fn().mockImplementation((_query, update) => ({
         lean: () => ({ exec: async () => ({ ...receipt, ...update.$set }) }),
       })),
-      create: jest.fn(), createIndexes: jest.fn(),
+      create: jest.fn(),
+      createIndexes: jest.fn(),
     };
-    const service = new ReceiptService(model as any, { getProvider: () => provider } as any);
+    const service = new ReceiptService(
+      model as any,
+      {} as any,
+      { getProvider: () => provider } as any,
+    );
     return { service, model, provider, receipt, evidence };
   }
 
@@ -36,7 +57,9 @@ describe('Receipt evidence and persistence', () => {
     const { service, evidence } = setup();
     const result = await service.getReceiptWithBlockchainData('receipt');
     expect(result.blockchainData.confirmations).toBe(5);
-    expect(result.blockchainData.transactionFee).toBe((evidence.gasUsed * evidence.gasPrice).toString());
+    expect(result.blockchainData.transactionFee).toBe(
+      (evidence.gasUsed * evidence.gasPrice).toString(),
+    );
     expect(result.receipt.status).toBe('confirmed');
   });
 
@@ -62,7 +85,9 @@ describe('Receipt evidence and persistence', () => {
   it('rejects a noncanonical block without writing', async () => {
     const { service, provider, model } = setup();
     provider.getBlock.mockResolvedValue({ hash: 'different', timestamp: 100 });
-    await expect(service.refreshReceipt('receipt')).rejects.toThrow('inconsistent');
+    await expect(service.refreshReceipt('receipt')).rejects.toThrow(
+      'inconsistent',
+    );
     expect(model.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
@@ -78,12 +103,15 @@ describe('Receipt evidence and persistence', () => {
     model.create.mockRejectedValue({ code: 11000 });
     const dto = { ...receipt, type: 'buy' as const };
     expect(await service.generateReceipt(dto)).toEqual(receipt);
-    await expect(service.generateReceipt({ ...dto, amount: 2 })).rejects.toThrow('already exists');
+    await expect(
+      service.generateReceipt({ ...dto, amount: 2 }),
+    ).rejects.toThrow('already exists');
   });
 
   it('defines a database-enforced transaction/event identity and builds indexes', async () => {
     expect(ReceiptSchema.indexes()).toContainEqual([
-      { chainId: 1, transactionHash: 1, eventIndex: 1 }, expect.objectContaining({ unique: true }),
+      { chainId: 1, transactionHash: 1, eventIndex: 1 },
+      expect.objectContaining({ unique: true }),
     ]);
     const { service, model } = setup();
     await service.onModuleInit();

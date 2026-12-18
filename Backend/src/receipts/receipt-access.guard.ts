@@ -1,11 +1,16 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
 import { ReceiptService } from './receipt.service';
 
 @Injectable()
 export class ReceiptAccessGuard implements CanActivate {
   constructor(private readonly receipts: ReceiptService) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const userId = request.user?.userId;
     if (!userId) throw new ForbiddenException('Authenticated account required');
@@ -13,7 +18,10 @@ export class ReceiptAccessGuard implements CanActivate {
     if (requestedUser && requestedUser !== userId) {
       throw new ForbiddenException('Receipt account mismatch');
     }
-    if (receiptId && this.receipts.getReceipt(receiptId).userId !== userId) {
+    if (
+      receiptId &&
+      (await this.receipts.getReceipt(receiptId)).userId !== userId
+    ) {
       throw new ForbiddenException('Receipt belongs to another account');
     }
     // Account identity is always supplied by authentication.

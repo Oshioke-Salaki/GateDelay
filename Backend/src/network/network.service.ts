@@ -150,27 +150,45 @@ export class NetworkService {
 
     try {
       const rpc = async (method: string, id: number): Promise<number> => {
-        const response = await axios.post(network.rpcUrl, {
-          jsonrpc: '2.0', id, method, params: [],
-        }, { timeout: 5000 });
+        const response = await axios.post(
+          network.rpcUrl,
+          {
+            jsonrpc: '2.0',
+            id,
+            method,
+            params: [],
+          },
+          { timeout: 5000 },
+        );
         const data = response.data;
-        if (data?.jsonrpc !== '2.0' || data.id !== id || data.error ||
-            typeof data.result !== 'string' || !/^0x[0-9a-f]+$/i.test(data.result)) {
+        if (
+          data?.jsonrpc !== '2.0' ||
+          data.id !== id ||
+          data.error ||
+          typeof data.result !== 'string' ||
+          !/^0x[0-9a-f]+$/i.test(data.result)
+        ) {
           throw new Error('Invalid RPC response');
         }
         const value = Number(BigInt(data.result));
-        if (!Number.isSafeInteger(value)) throw new Error('RPC value out of range');
+        if (!Number.isSafeInteger(value))
+          throw new Error('RPC value out of range');
         return value;
       };
       const [chainId, height] = await Promise.all([
-        rpc('eth_chainId', 1), rpc('eth_blockNumber', 2),
+        rpc('eth_chainId', 1),
+        rpc('eth_blockNumber', 2),
       ]);
       observedChainId = chainId;
       if (chainId !== network.chainId) throw new Error('RPC chain ID mismatch');
       blockHeight = height;
     } catch (err) {
       isHealthy = false;
-      error = axios.isAxiosError(err) ? 'RPC request failed' : err instanceof Error ? err.message : 'Unknown error';
+      error = axios.isAxiosError(err)
+        ? 'RPC request failed'
+        : err instanceof Error
+          ? err.message
+          : 'Unknown error';
     }
 
     const latency = Date.now() - startTime;
