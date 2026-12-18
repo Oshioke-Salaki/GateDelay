@@ -128,6 +128,8 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         address previousDelegatee = currentDelegation.delegatee;
         uint256 delegatorPower = governanceToken.balanceOf(msg.sender) + _incomingPower(msg.sender, 0);
         bool isChangingDelegation = currentDelegation.active;
+        address oldTerminal = isChangingDelegation ? _finalDelegatee(previousDelegatee) : msg.sender;
+        address newTerminal = _finalDelegatee(delegatee);
 
         // Remove previous delegation if exists
         if (isChangingDelegation) {
@@ -155,8 +157,9 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         }));
 
         // Update checkpoints
-        _updateCheckpoint(delegatee);
-        _updateCheckpoint(msg.sender);
+        _updateCheckpoint(oldTerminal);
+        if (newTerminal != oldTerminal) _updateCheckpoint(newTerminal);
+        if (msg.sender != oldTerminal) _updateCheckpoint(msg.sender);
 
         if (previousDelegatee != address(0)) {
             emit DelegationChanged(msg.sender, previousDelegatee, delegatee, block.timestamp);
@@ -176,6 +179,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         if (!currentDelegation.active) revert NoActiveDelegation();
 
         address previousDelegatee = currentDelegation.delegatee;
+        address oldTerminal = _finalDelegatee(previousDelegatee);
         uint256 delegatorPower = governanceToken.balanceOf(msg.sender);
 
         _removeDelegation(msg.sender, previousDelegatee, delegatorPower);
@@ -190,7 +194,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         }
 
         // Update checkpoints
-        _updateCheckpoint(previousDelegatee);
+        _updateCheckpoint(oldTerminal);
         _updateCheckpoint(msg.sender);
 
         emit DelegationRemoved(msg.sender, previousDelegatee, block.timestamp);
@@ -289,7 +293,7 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
         if (blockNumber >= block.number) revert InvalidCheckpoint();
         
         Checkpoint[] storage accountCheckpoints = checkpoints[account];
-        if (accountCheckpoints.length == 0) {
+        if (accountCheckpoints.length == 0 || blockNumber < accountCheckpoints[0].fromBlock) {
             return 0;
         }
 
@@ -354,6 +358,10 @@ contract VoteDelegation is Ownable, ReentrancyGuard {
     /// @return Final delegatee address
     /// @dev Access: No caller-specific access restriction is imposed.
     function getFinalDelegatee(address account) external view returns (address) {
+        return _finalDelegatee(account);
+    }
+
+    function _finalDelegatee(address account) internal view returns (address) {
         address current = account;
         uint256 depth = 0;
 

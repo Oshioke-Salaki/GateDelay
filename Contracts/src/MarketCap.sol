@@ -496,6 +496,8 @@ contract MarketCap is Ownable, ReentrancyGuard {
     /// @return marketIds market ids produced by the operation.
     /// @return caps caps produced by the operation.
     /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Uses bounded top-K selection (O(n * limit)) instead of full sorting.
+    ///      Ordering is deterministic: cap descending, ties broken by market id ascending.
     function getTopMarketsByCap(uint256 limit)
         external
         view
@@ -505,34 +507,46 @@ contract MarketCap is Ownable, ReentrancyGuard {
         if (limit > length) limit = length;
         if (limit == 0) return (new uint256[](0), new uint256[](0));
 
-        uint256[] memory allIds = new uint256[](length);
-        uint256[] memory allCaps = new uint256[](length);
-        for (uint256 i = 0; i < length; i++) {
-            allIds[i] = _marketIds[i];
-            allCaps[i] = _marketCaps[_marketIds[i]].currentCap.unwrap();
-        }
-
-        // Bubble sort descending by cap
-        for (uint256 i = 0; i < length - 1; i++) {
-            for (uint256 j = 0; j < length - i - 1; j++) {
-                if (allCaps[j] < allCaps[j + 1]) {
-                    (allCaps[j], allCaps[j + 1]) = (allCaps[j + 1], allCaps[j]);
-                    (allIds[j], allIds[j + 1]) = (allIds[j + 1], allIds[j]);
-                }
-            }
-        }
-
         marketIds = new uint256[](limit);
         caps = new uint256[](limit);
-        for (uint256 i = 0; i < limit; i++) {
-            marketIds[i] = allIds[i];
-            caps[i] = allCaps[i];
+        uint256 filled = 0;
+
+        for (uint256 i = 0; i < length; i++) {
+            uint256 id = _marketIds[i];
+            uint256 cap = _marketCaps[id].currentCap.unwrap();
+
+            // Skip if it cannot enter the current top-K.
+            if (filled == limit && !_ranksBefore(cap, id, caps[limit - 1], marketIds[limit - 1])) {
+                continue;
+            }
+
+            // Find insertion position among the filled entries.
+            uint256 pos = filled;
+            while (pos > 0 && _ranksBefore(cap, id, caps[pos - 1], marketIds[pos - 1])) {
+                if (pos < limit) {
+                    caps[pos] = caps[pos - 1];
+                    marketIds[pos] = marketIds[pos - 1];
+                }
+                pos--;
+            }
+
+            if (pos < limit) {
+                caps[pos] = cap;
+                marketIds[pos] = id;
+                if (filled < limit) filled++;
+            }
         }
     }
 
     // -------------------------------------------------------------------------
     // Internal Helpers
     // -------------------------------------------------------------------------
+
+    /// @dev Deterministic comparator: higher cap ranks first; equal caps rank by lower id first.
+    function _ranksBefore(uint256 capA, uint256 idA, uint256 capB, uint256 idB) internal pure returns (bool) {
+        if (capA != capB) return capA > capB;
+        return idA < idB;
+    }
 
     function _updateExtremes(uint256 marketId, MarketCapData storage data, UD60x18 newCap) internal {
         if (newCap.gt(data.peakCap)) {

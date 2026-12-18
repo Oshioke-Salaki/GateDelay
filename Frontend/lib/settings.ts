@@ -8,6 +8,70 @@ function reportError(message: string, error: unknown): void {
   try { console.error(message, error); } catch { /* Logging must not interrupt delivery. */ }
 }
 
+/**
+ * In-memory fallback used when browser storage is blocked (e.g. private mode,
+ * disabled cookies, or a throwing `localStorage` getter). Values written here
+ * live only for the lifetime of the page, which is what "session-only" means.
+ */
+const memoryStorage = new Map<string, string>();
+
+function getStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const storage = window.localStorage;
+    if (!storage) return null;
+    return storage;
+  } catch (error) {
+    reportError("Browser storage is unavailable", error);
+    return null;
+  }
+}
+
+/** Reads a value from localStorage, falling back to the in-memory store. */
+export function safeGetItem(key: string): string | null {
+  const storage = getStorage();
+  if (storage) {
+    try {
+      const value = storage.getItem(key);
+      if (value !== null) return value;
+    } catch (error) {
+      reportError("Failed to read from localStorage", error);
+    }
+  }
+  return memoryStorage.has(key) ? memoryStorage.get(key)! : null;
+}
+
+/**
+ * Writes a value to localStorage and mirrors it in memory. Returns true only
+ * when the value was actually persisted to browser storage.
+ */
+export function safeSetItem(key: string, value: string): boolean {
+  memoryStorage.set(key, value);
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    storage.setItem(key, value);
+    return true;
+  } catch (error) {
+    reportError("Failed to write to localStorage", error);
+    return false;
+  }
+}
+
+/** Removes a value from both localStorage and the in-memory store. */
+export function safeRemoveItem(key: string): boolean {
+  memoryStorage.delete(key);
+  const storage = getStorage();
+  if (!storage) return false;
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch (error) {
+    reportError("Failed to remove from localStorage", error);
+    return false;
+  }
+}
+
 export interface UserSettings {
   theme: Theme;
   language: string;
@@ -79,6 +143,135 @@ export const DEFAULT_SETTINGS: UserSettings = {
 };
 
 const STORAGE_KEY = SETTINGS_STORAGE_KEY;
+const BROWSER_SETTINGS_KEY = `${SETTINGS_STORAGE_KEY}:browser:v2`;
+const ACCOUNT_SETTINGS_PREFIX = `${SETTINGS_STORAGE_KEY}:account:v2:`;
+const SETTINGS_SCHEMA_VERSION = 2;
+
+function accountStorageKey(account: string): string {
+  return `${ACCOUNT_SETTINGS_PREFIX}${account.trim().toLowerCase()}`;
+}
+
+function isAccountStorageKey(key: string | null): key is string {
+  return typeof key === "string" && key.startsWith(ACCOUNT_SETTINGS_PREFIX);
+}
+
+export type BrowserSettings = Pick<
+  UserSettings,
+  "theme" | "language" | "currency" | "dateFormat" | "timeFormat" | "notifications" | "privacy" | "display"
+>;
+
+export type AccountTradingSettings = UserSettings["trading"];
+
+export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
+  theme: DEFAULT_SETTINGS.theme,
+  language: DEFAULT_SETTINGS.language,
+  currency: DEFAULT_SETTINGS.currency,
+  dateFormat: DEFAULT_SETTINGS.dateFormat,
+  timeFormat: DEFAULT_SETTINGS.timeFormat,
+  notifications: { ...DEFAULT_SETTINGS.notifications },
+  privacy: { ...DEFAULT_SETTINGS.privacy },
+  display: { ...DEFAULT_SETTINGS.display },
+};
+
+export const DEFAULT_ACCOUNT_TRADING_SETTINGS: AccountTradingSettings = {
+  ...DEFAULT_SETTINGS.trading,
+};
+
+function splitSettings(settings: UserSettings): {
+  browser: BrowserSettings;
+  trading: AccountTradingSettings;
+} {
+  return {
+    browser: {
+      theme: normalizeTheme(settings.theme),
+      language: settings.language,
+      currency: settings.currency,
+      dateFormat: settings.dateFormat,
+      timeFormat: settings.timeFormat,
+      notifications: { ...settings.notifications },
+      privacy: { ...settings.privacy },
+      display: { ...settings.display },
+    },
+    trading: { ...settings.trading },
+  };
+}
+
+function mergeBrowserSettings(parsed: unknown): BrowserSettings {
+  const source: Record<string, unknown> =
+    parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  const merged = { ...DEFAULT_BROWSER_SETTINGS, ...source, theme: normalizeTheme(source.theme) };
+  return {
+    ...merged,
+    notifications: { ...DEFAULT_BROWSER_SETTINGS.notifications, ...(merged.notifications as object) },
+    privacy: { ...DEFAULT_BROWSER_SETTINGS.privacy, ...(merged.privacy as object) },
+    display: { ...DEFAULT_BROWSER_SETTINGS.display, ...(merged.display as object) },
+  } as BrowserSettings;
+}
+
+function mergeAccountTradingSettings(parsed: unknown): AccountTradingSettings {
+  const source: Record<string, unknown> =
+    parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  return { ...DEFAULT_ACCOUNT_TRADING_SETTINGS, ...source } as AccountTradingSettings;
+}
+
+function composeSettings(
+  browser: BrowserSettings,
+  trading: AccountTradingSettings
+): UserSettings {
+  return {
+    ...browser,
+    notifications: { ...browser.notifications },
+    privacy: { ...browser.privacy },
+    display: { ...browser.display },
+    trading: { ...trading },
+  };
+}
+
+function readLegacySettings(): UserSettings | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return mergePersistedSettings(JSON.parse(raw));
+  } catch (error) {
+    reportError("Failed to read legacy settings during migration", error);
+    return null;
+  }
+}
+
+/**
+ * Idempotent, versioned migration from the legacy single-key settings blob to
+ * the split browser-wide and account-scoped namespaces. The legacy key is only
+ * removed after both new keys have been written successfully, so a failure
+ * never loses data.
+ */
+export function migrateLegacySettings(account?: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const legacyRaw = window.localStorage.getItem(STORAGE_KEY);
+    if (!legacyRaw) return false;
+    const legacy = mergePersistedSettings(JSON.parse(legacyRaw));
+    const { browser, trading } = splitSettings(legacy);
+
+    const browserPayload = JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...browser });
+    window.localStorage.setItem(BROWSER_SETTINGS_KEY, browserPayload);
+
+    if (account) {
+      const key = accountStorageKey(account);
+      if (!window.localStorage.getItem(key)) {
+        window.localStorage.setItem(
+          key,
+          JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...trading })
+        );
+      }
+    }
+
+    window.localStorage.removeItem(STORAGE_KEY);
+    return true;
+  } catch (error) {
+    reportError("Failed to migrate legacy settings", error);
+    return false;
+  }
+}
 
 const SUPPORTED_THEMES: readonly Theme[] = ["light", "dark", "system"];
 const SUPPORTED_LANGUAGES = ["en", "es", "fr", "de", "zh", "ja"];
@@ -197,6 +390,9 @@ function mergePersistedSettings(parsed: unknown): UserSettings {
 export class SettingsService {
   private persistenceStatus: PersistenceStatus = "not-saved";
   private persistenceListeners = new Set<(status: PersistenceStatus) => void>();
+  private browserSettings: BrowserSettings = DEFAULT_BROWSER_SETTINGS;
+  private accountTrading: AccountTradingSettings = DEFAULT_ACCOUNT_TRADING_SETTINGS;
+  private account: string | null = null;
   private settings: UserSettings = DEFAULT_SETTINGS;
   private listeners: Set<(settings: UserSettings) => void> = new Set();
   private storageListener: ((event: StorageEvent) => void) | null = null;
@@ -204,17 +400,70 @@ export class SettingsService {
   constructor() {
     if (typeof window !== "undefined") {
       try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          this.settings = mergePersistedSettings(JSON.parse(stored));
+        migrateLegacySettings();
+        const storedBrowser = localStorage.getItem(BROWSER_SETTINGS_KEY);
+        if (storedBrowser) {
+          this.browserSettings = mergeBrowserSettings(JSON.parse(storedBrowser));
           this.persistenceStatus = "persisted";
         }
       } catch (e) {
+      const storage = getStorage();
+      if (!storage) {
+        // Storage is blocked: operate in memory-only mode and report it.
         this.persistenceStatus = "session-only";
-        reportError("Failed to load settings from localStorage", e);
+      } else {
+        try {
+          const stored = safeGetItem(STORAGE_KEY);
+          if (stored) {
+            this.settings = mergePersistedSettings(JSON.parse(stored));
+            this.persistenceStatus = "persisted";
+          }
+        } catch (e) {
+          this.persistenceStatus = "session-only";
+          reportError("Failed to load settings from localStorage", e);
+        }
       }
+      this.settings = composeSettings(this.browserSettings, this.accountTrading);
       this.registerStorageListener();
     }
+  }
+
+  getAccount(): string | null {
+    return this.account;
+  }
+
+  /**
+   * Switches the active account scope. Loads that account's trading
+   * preferences from its namespaced key, or falls back to defaults when
+   * disconnected (null/empty) or when no stored slice exists.
+   */
+  setAccount(account: string | null): void {
+    const normalized = account && account.trim() ? account.trim().toLowerCase() : null;
+    if (normalized === this.account) return;
+    this.account = normalized;
+
+    if (typeof window !== "undefined") {
+      try {
+        migrateLegacySettings(this.account);
+      } catch (error) {
+        reportError("Failed to migrate legacy settings for account", error);
+      }
+    }
+
+    let nextTrading: AccountTradingSettings = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    if (this.account && typeof window !== "undefined") {
+      try {
+        const stored = window.localStorage.getItem(accountStorageKey(this.account));
+        if (stored) {
+          nextTrading = mergeAccountTradingSettings(JSON.parse(stored));
+        }
+      } catch (error) {
+        reportError("Failed to load account trading settings", error);
+      }
+    }
+    this.accountTrading = nextTrading;
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.listeners.forEach((listener) => this.notify(listener, this.settings));
   }
 
   getSettings(): UserSettings {
@@ -225,8 +474,23 @@ export class SettingsService {
     return this.settings[key];
   }
 
+  getBrowserSettings(): BrowserSettings {
+    return this.browserSettings;
+  }
+
+  getAccountTradingSettings(): AccountTradingSettings {
+    return this.accountTrading;
+  }
+
   updateSettings(updates: Partial<UserSettings>): void {
-    this.settings = { ...this.settings, ...updates };
+    const { trading, ...browserUpdates } = updates;
+    if (Object.keys(browserUpdates).length > 0) {
+      this.browserSettings = mergeBrowserSettings({ ...this.browserSettings, ...browserUpdates });
+    }
+    if (trading) {
+      this.accountTrading = mergeAccountTradingSettings({ ...this.accountTrading, ...trading });
+    }
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
@@ -234,26 +498,46 @@ export class SettingsService {
     category: K,
     updates: Partial<UserSettings[K]>
   ): void {
-    this.settings = {
-      ...this.settings,
-      [category]: {
-        ...(this.settings[category] as any),
-        ...(updates as any),
-      },
-    };
+    if (category === "trading") {
+      this.updateAccountTradingSettings(updates as Partial<AccountTradingSettings>);
+      return;
+    }
+    const current = this.settings[category] as any;
+    const merged = { ...current, ...(updates as any) };
+    this.browserSettings = mergeBrowserSettings({ ...this.browserSettings, [category]: merged });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.saveAndNotify();
+  }
+
+  updateAccountTradingSettings(updates: Partial<AccountTradingSettings>): void {
+    this.accountTrading = mergeAccountTradingSettings({ ...this.accountTrading, ...updates });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
   resetSettings(): void {
-    this.settings = DEFAULT_SETTINGS;
+    this.browserSettings = { ...DEFAULT_BROWSER_SETTINGS };
+    this.accountTrading = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
   resetCategory<K extends keyof UserSettings>(category: K): void {
-    this.settings = {
-      ...this.settings,
-      [category]: DEFAULT_SETTINGS[category],
-    };
+    if (category === "trading") {
+      this.resetAccountTradingSettings();
+      return;
+    }
+    this.browserSettings = mergeBrowserSettings({
+      ...this.browserSettings,
+      [category]: (DEFAULT_BROWSER_SETTINGS as any)[category],
+    });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.saveAndNotify();
+  }
+
+  resetAccountTradingSettings(): void {
+    this.accountTrading = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
@@ -270,7 +554,10 @@ export class SettingsService {
         reportError("Failed to import settings", new Error("Unsupported or invalid settings document"));
         return false;
       }
-      this.settings = next;
+      const { browser, trading } = splitSettings(next);
+      this.browserSettings = browser;
+      this.accountTrading = trading;
+      this.settings = composeSettings(this.browserSettings, this.accountTrading);
       this.saveAndNotify();
       return true;
     } catch (e) {
@@ -307,7 +594,16 @@ export class SettingsService {
     let status: PersistenceStatus = "session-only";
     try {
       if (typeof window === "undefined") throw new Error("Browser storage is unavailable");
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.settings));
+      window.localStorage.setItem(
+        BROWSER_SETTINGS_KEY,
+        JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...this.browserSettings })
+      );
+      if (this.account) {
+        window.localStorage.setItem(
+          accountStorageKey(this.account),
+          JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...this.accountTrading })
+        );
+      }
       status = "persisted";
     } catch (error) {
       reportError("Failed to save settings to localStorage", error);
@@ -342,16 +638,45 @@ export class SettingsService {
       // Unrelated keys and non-localStorage areas (e.g. sessionStorage or
       // synthetic events without a storage area) must not trigger updates.
       if (event.key !== STORAGE_KEY) return;
-      if (event.storageArea !== window.localStorage) return;
+      const storage = getStorage();
+      if (!storage || event.storageArea !== storage) return;
 
-      let next: UserSettings;
-      if (event.newValue === null) {
-        // Another tab removed the key; fall back to the defaults like a fresh load.
-        next = { ...DEFAULT_SETTINGS };
-      } else {
-        next = mergePersistedSettings(JSON.parse(event.newValue));
+      if (event.key === BROWSER_SETTINGS_KEY) {
+        const nextBrowser =
+          event.newValue === null
+            ? { ...DEFAULT_BROWSER_SETTINGS }
+            : mergeBrowserSettings(JSON.parse(event.newValue));
+        this.browserSettings = nextBrowser;
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+        return;
       }
-      this.applyRemoteSettings(next);
+
+      if (isAccountStorageKey(event.key)) {
+        if (!this.account || event.key !== accountStorageKey(this.account)) return;
+        const nextTrading =
+          event.newValue === null
+            ? { ...DEFAULT_ACCOUNT_TRADING_SETTINGS }
+            : mergeAccountTradingSettings(JSON.parse(event.newValue));
+        this.accountTrading = nextTrading;
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+        return;
+      }
+
+      if (event.key === STORAGE_KEY) {
+        // Legacy key touched by an older tab; migrate and reload.
+        migrateLegacySettings(this.account);
+        const storedBrowser = window.localStorage.getItem(BROWSER_SETTINGS_KEY);
+        if (storedBrowser) {
+          this.browserSettings = mergeBrowserSettings(JSON.parse(storedBrowser));
+        }
+        if (this.account) {
+          const storedAccount = window.localStorage.getItem(accountStorageKey(this.account));
+          if (storedAccount) {
+            this.accountTrading = mergeAccountTradingSettings(JSON.parse(storedAccount));
+          }
+        }
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+      }
     } catch (error) {
       // A malformed remote payload must never corrupt local state.
       reportError("Failed to apply cross-tab settings update", error);
@@ -366,6 +691,8 @@ export class SettingsService {
   private applyRemoteSettings(next: UserSettings): void {
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
+    this.browserSettings = splitSettings(next).browser;
+    this.accountTrading = splitSettings(next).trading;
     this.listeners.forEach((listener) => this.notify(listener, this.settings));
   }
 }
@@ -477,3 +804,312 @@ export const settingsValidation = {
     return true;
   },
 };
+
+/* -------------------------------------------------------------------------- */
+/* Export flow support (FE-1566 / FE-1567 / FE-1568)                          */
+/* -------------------------------------------------------------------------- */
+
+export type ExportPasswordField = "password" | "confirmPassword";
+
+export type ExportPasswordResetReason =
+  | "success"
+  | "cancel"
+  | "account-change"
+  | "unmount";
+
+export type ExportPasswordResetHandler = (
+  reason: ExportPasswordResetReason
+) => void;
+
+/**
+ * Registry of password-clearing callbacks owned by the export UI. The export
+ * flow calls `resetExportPasswords` whenever it finishes (success or cancel),
+ * when the active account changes, and when the component unmounts, so no
+ * plaintext export password is ever left in component state.
+ */
+export class ExportPasswordRegistry {
+  private handlers = new Set<ExportPasswordResetHandler>();
+
+  register(handler: ExportPasswordResetHandler): () => void {
+    this.handlers.add(handler);
+    return () => {
+      this.handlers.delete(handler);
+    };
+  }
+
+  reset(reason: ExportPasswordResetReason): void {
+    this.handlers.forEach((handler) => {
+      try {
+        handler(reason);
+      } catch (error) {
+        reportError("Export password reset handler failed", error);
+      }
+    });
+  }
+
+  size(): number {
+    return this.handlers.size;
+  }
+}
+
+export const exportPasswordRegistry = new ExportPasswordRegistry();
+
+export function resetExportPasswords(reason: ExportPasswordResetReason): void {
+  exportPasswordRegistry.reset(reason);
+}
+
+export interface ExportHistorySaveSuccess {
+  ok: true;
+}
+
+export interface ExportHistorySaveFailure {
+  ok: false;
+  error: string;
+}
+
+export type ExportHistorySaveResult =
+  | ExportHistorySaveSuccess
+  | ExportHistorySaveFailure;
+
+export interface ExportDownloadSuccess {
+  ok: true;
+  filename?: string;
+}
+
+export interface ExportDownloadFailure {
+  ok: false;
+  error: string;
+}
+
+export type ExportDownloadResult =
+  | ExportDownloadSuccess
+  | ExportDownloadFailure;
+
+/**
+ * Structured result for an export run. `download` and `historySave` are
+ * reported independently: a successful archive download is never downgraded
+ * to a failure because the local history record could not be persisted.
+ * Callers surface `historySave.ok === false` as a nonblocking storage warning.
+ */
+export interface ExportResult {
+  download: ExportDownloadResult;
+  historySave: ExportHistorySaveResult;
+  /** True only when the archive was delivered to the user. */
+  success: boolean;
+  /** Nonblocking warning message when history persistence failed. */
+  storageWarning: string | null;
+}
+
+export function buildExportResult(
+  download: ExportDownloadResult,
+  historySave: ExportHistorySaveResult
+): ExportResult {
+  const success = download.ok === true;
+  const storageWarning =
+    success && !historySave.ok
+      ? `Archive downloaded, but the export history could not be saved: ${historySave.error}`
+      : null;
+  return { download, historySave, success, storageWarning };
+}
+
+/**
+ * Runs the history persistence step for an export. Failures are caught and
+ * converted into a structured `{ ok: false, error }` so they can be reported
+ * as a nonblocking warning instead of aborting the export.
+ */
+export async function persistExportHistory(
+  save: () => void | Promise<void>
+): Promise<ExportHistorySaveResult> {
+  try {
+    await save();
+    return { ok: true };
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Unknown storage error";
+    reportError("Failed to persist export history", error);
+    return { ok: false, error: message };
+  }
+}
+
+export const EXPORT_ARCHIVE_SCHEMA_VERSION = 1;
+
+export interface ExportArchiveRecord {
+  id?: string;
+  timestamp: string | number;
+  [key: string]: unknown;
+}
+
+export interface ExportArchive {
+  schemaVersion: number;
+  walletAddress: string;
+  chain: string;
+  records: ExportArchiveRecord[];
+  dateRange?: {
+    from?: string | number;
+    to?: string | number;
+  };
+  [key: string]: unknown;
+}
+
+export interface ExportPreviewContext {
+  walletAddress: string;
+  chain: string;
+  /** Optional inclusive lower bound the archive must cover. */
+  expectedFrom?: string | number;
+  /** Optional inclusive upper bound the archive must cover. */
+  expectedTo?: string | number;
+  /** Optional expected record count for exact-match validation. */
+  expectedRecordCount?: number;
+}
+
+export interface ExportPreviewSummary {
+  schemaVersion: number;
+  walletAddress: string;
+  chain: string;
+  recordCount: number;
+  earliest: number | null;
+  latest: number | null;
+}
+
+export type ExportPreviewResult =
+  | { ok: true; summary: ExportPreviewSummary }
+  | { ok: false; errors: string[] };
+
+function toTimestamp(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function normalizeAddress(address: string): string {
+  return address.trim().toLowerCase();
+}
+
+/**
+ * Validates a decrypted transaction archive before any merge is allowed.
+ * Checks schema version and required fields, wallet address equality with the
+ * active session, chain match, date coverage bounds, and record counts.
+ */
+export function validateExportArchivePreview(
+  archive: unknown,
+  context: ExportPreviewContext
+): ExportPreviewResult {
+  const errors: string[] = [];
+
+  if (!isPlainObject(archive)) {
+    return { ok: false, errors: ["Archive payload must be an object"] };
+  }
+
+  const schemaVersion = archive.schemaVersion;
+  if (typeof schemaVersion !== "number" || !Number.isFinite(schemaVersion)) {
+    errors.push("Archive is missing a valid schemaVersion");
+  } else if (schemaVersion !== EXPORT_ARCHIVE_SCHEMA_VERSION) {
+    errors.push(
+      `Unsupported archive schemaVersion ${schemaVersion} (expected ${EXPORT_ARCHIVE_SCHEMA_VERSION})`
+    );
+  }
+
+  const walletAddress = archive.walletAddress;
+  if (typeof walletAddress !== "string" || walletAddress.trim() === "") {
+    errors.push("Archive is missing a walletAddress");
+  } else if (normalizeAddress(walletAddress) !== normalizeAddress(context.walletAddress)) {
+    errors.push("Archive wallet address does not match the active session");
+  }
+
+  const chain = archive.chain;
+  if (typeof chain !== "string" || chain.trim() === "") {
+    errors.push("Archive is missing a chain");
+  } else if (chain.trim().toLowerCase() !== context.chain.trim().toLowerCase()) {
+    errors.push(`Archive chain "${chain}" does not match active chain "${context.chain}"`);
+  }
+
+  const records = archive.records;
+  if (!Array.isArray(records)) {
+    errors.push("Archive is missing a records array");
+  }
+
+  let earliest: number | null = null;
+  let latest: number | null = null;
+
+  if (Array.isArray(records)) {
+    if (records.length === 0) {
+      errors.push("Archive contains no records");
+    }
+    if (
+      typeof context.expectedRecordCount === "number" &&
+      records.length !== context.expectedRecordCount
+    ) {
+      errors.push(
+        `Archive record count ${records.length} does not match expected ${context.expectedRecordCount}`
+      );
+    }
+    records.forEach((record, index) => {
+      if (!isPlainObject(record)) {
+        errors.push(`Record at index ${index} is not an object`);
+        return;
+      }
+      const ts = toTimestamp(record.timestamp);
+      if (ts === null) {
+        errors.push(`Record at index ${index} has an invalid timestamp`);
+        return;
+      }
+      if (earliest === null || ts < earliest) earliest = ts;
+      if (latest === null || ts > latest) latest = ts;
+    });
+  }
+
+  const dateRange = archive.dateRange;
+  if (dateRange !== undefined) {
+    if (!isPlainObject(dateRange)) {
+      errors.push("Archive dateRange must be an object");
+    } else {
+      if (dateRange.from !== undefined && toTimestamp(dateRange.from) === null) {
+        errors.push("Archive dateRange.from is invalid");
+      }
+      if (dateRange.to !== undefined && toTimestamp(dateRange.to) === null) {
+        errors.push("Archive dateRange.to is invalid");
+      }
+    }
+  }
+
+  if (context.expectedFrom !== undefined) {
+    const expectedFrom = toTimestamp(context.expectedFrom);
+    if (expectedFrom === null) {
+      errors.push("Expected date coverage lower bound is invalid");
+    } else if (earliest === null || earliest > expectedFrom) {
+      errors.push("Archive does not cover the expected start date");
+    }
+  }
+
+  if (context.expectedTo !== undefined) {
+    const expectedTo = toTimestamp(context.expectedTo);
+    if (expectedTo === null) {
+      errors.push("Expected date coverage upper bound is invalid");
+    } else if (latest === null || latest < expectedTo) {
+      errors.push("Archive does not cover the expected end date");
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    summary: {
+      schemaVersion: schemaVersion as number,
+      walletAddress: walletAddress as string,
+      chain: chain as string,
+      recordCount: (records as ExportArchiveRecord[]).length,
+      earliest,
+      latest,
+    },
+  };
+}

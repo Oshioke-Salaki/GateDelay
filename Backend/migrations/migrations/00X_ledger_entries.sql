@@ -14,8 +14,4 @@ CREATE TABLE IF NOT EXISTS ledger_entries (
 
 CREATE INDEX IF NOT EXISTS idx_ledger_user_asset ON ledger_entries (user_id, asset);
 
-CREATE INDEX IF NOT EXISTS idx_ledger_reverses_entry_id ON ledger_entries (reverses_entry_id);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_reverses_entry_id_unique
-  ON ledger_entries (reverses_entry_id)
-  WHERE reverses_entry_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_deposit_reference ON ledger_entries (reference_id) WHERE type = 'deposit';

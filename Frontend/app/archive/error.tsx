@@ -1,5 +1,6 @@
 "use client";
 import RouteErrorFallback from "../components/ui/RouteErrorFallback";
+import { reportError } from "../lib/errorReporter";
 export default function ArchiveError({
   error,
   reset,
@@ -7,5 +8,6 @@ export default function ArchiveError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  return <RouteErrorFallback error={error} reset={reset} routeName="the archive" />;
+  const safeError = reportError(error, { route: "the archive" });
+  return <RouteErrorFallback error={safeError} reset={reset} routeName="the archive" />;
 }

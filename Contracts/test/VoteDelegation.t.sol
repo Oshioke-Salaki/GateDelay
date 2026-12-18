@@ -617,6 +617,34 @@ contract VoteDelegationTest is Test {
         assertGt(voteDelegation.getCheckpointCount(bob), 1);
     }
 
+    function test_checkpointBoundariesAndTerminalSubtreeMoves() public {
+        vm.roll(10);
+        vm.prank(carol);
+        voteDelegation.delegate(alice);
+        vm.prank(alice);
+        voteDelegation.delegate(bob);
+        vm.prank(eve);
+        voteDelegation.delegate(dave);
+
+        vm.roll(20);
+        vm.prank(alice);
+        voteDelegation.delegate(eve);
+
+        vm.roll(30);
+        vm.prank(alice);
+        voteDelegation.undelegate();
+
+        vm.roll(31);
+        assertEq(voteDelegation.getVotingPowerAt(bob, 9), 0);
+        assertEq(voteDelegation.getVotingPowerAt(bob, 10), 1_800 ether);
+        assertEq(voteDelegation.getVotingPowerAt(bob, 19), 1_800 ether);
+        assertEq(voteDelegation.getVotingPowerAt(bob, 20), 500 ether);
+        assertEq(voteDelegation.getVotingPowerAt(dave, 19), 300 ether);
+        assertEq(voteDelegation.getVotingPowerAt(dave, 20), 1_600 ether);
+        assertEq(voteDelegation.getVotingPowerAt(dave, 30), 300 ether);
+        assertEq(voteDelegation.getVotingPowerAt(alice, 30), 1_300 ether);
+    }
+
     // ══════════════════════════════════════════════════════════════════════════
     // Edge Cases and Complex Scenarios
     // ══════════════════════════════════════════════════════════════════════════

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useSettings } from "@/hooks/useSettings";
 
 /**
  * Returns true when the given CSS media query matches.
@@ -18,4 +19,17 @@ export function useMediaQuery(query: string): boolean {
   }, [query]);
 
   return matches;
+}
+
+/**
+ * Returns true when motion should be reduced, either because the operating
+ * system requests it (`prefers-reduced-motion: reduce`) or because the user
+ * has disabled animations in the application settings.
+ */
+export function useReducedMotion(): boolean {
+  const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const { settings } = useSettings();
+  const animationsEnabled = settings?.display?.animationsEnabled ?? true;
+
+  return prefersReducedMotion || !animationsEnabled;
 }

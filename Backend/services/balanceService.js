@@ -1,13 +1,8 @@
 const Balance = require('../models/Balance');
-const LedgerService = require('./ledgerService');
-
-/**
- * Balance documents are projections (cached views) of the ledger-backed
- * `balances` table. They must never be mutated directly for reconciliation
- * purposes; all corrections (including reversals of orphaned deposit credits
- * after source-block reorganizations) go through the ledger as compensating
- * entries so the full audit history is preserved.
- */
+const Deposit = require('../models/Deposit');
+const Notification = require('../models/Notification');
+const ledgerService = require('./ledgerService');
+const idempotencyService = require('./idempotencyService');
 
 async function getBalances(userId, asset) {
   const query = { userId };
@@ -19,35 +14,103 @@ async function getBalance(userId, asset) {
   return Balance.findOne({ userId, asset }).lean();
 }
 
-/**
- * Returns the cached balance projection together with the most recent
- * ledger-derived adjustments for the given user/asset. Callers reconciling
- * orphaned deposits should inspect `adjustments` and, when a reversal is
- * required, use `applyCompensatingAdjustment` so the correction is recorded
- * in the ledger rather than mutating the Balance document directly.
- */
-async function getBalanceWithLedger(userId, asset, options = {}) {
-  const limit = options.limit || 20;
-  const [balance, adjustments] = await Promise.all([
-    getBalance(userId, asset),
-    LedgerService.getRecentAdjustments(userId, asset, limit),
-  ]);
-  return { balance, adjustments };
+async function creditConfirmedDeposit(depositId) {
+  const deposit = await Deposit.findById(depositId);
+  if (!deposit) {
+    throw new Error(`Deposit not found: ${depositId}`);
+  }
+
+  if (deposit.balanceUpdated) {
+    return {
+      depositId: deposit._id,
+      alreadyCredited: true,
+      balanceUpdated: true,
+    };
+  }
+
+  const creditResult = await ledgerService.creditConfirmedDeposit({
+    depositId: deposit._id,
+    userId: deposit.userId,
+    asset: deposit.asset,
+    amount: deposit.amount,
+    idempotencyKey: String(deposit._id),
+    reference: String(deposit._id),
+  });
+
+  await Deposit.updateOne(
+    { _id: deposit._id },
+    { $set: { balanceUpdated: true, balanceUpdatedAt: new Date() } }
+  );
+
+  return {
+    depositId: deposit._id,
+    alreadyCredited: Boolean(creditResult && creditResult.alreadyApplied),
+    balanceUpdated: true,
+    credit: creditResult,
+  };
 }
 
-/**
- * Applies a compensating adjustment for an orphaned deposit credit by
- * delegating to LedgerService.reverseDeposit. The ledger entry is the source
- * of truth; the Balance projection is updated as a consequence of the ledger
- * write, never directly.
- */
-async function applyCompensatingAdjustment(userId, asset, depositId, options = {}) {
-  return LedgerService.reverseDeposit(userId, asset, depositId, options);
+async function notifyDeposit(depositId) {
+  const deposit = await Deposit.findById(depositId);
+  if (!deposit) {
+    throw new Error(`Deposit not found: ${depositId}`);
+  }
+
+  if (deposit.notificationStatus === 'sent') {
+    return { depositId: deposit._id, alreadySent: true };
+  }
+
+  const deliveryKey = idempotencyService.buildDeliveryKey
+    ? idempotencyService.buildDeliveryKey('deposit', deposit._id)
+    : idempotencyService.getDeliveryKey('deposit', deposit._id);
+
+  const handoff = await idempotencyService.createNotificationHandoff({
+    deliveryKey,
+    type: 'deposit',
+    depositId: deposit._id,
+    userId: deposit.userId,
+    asset: deposit.asset,
+    amount: deposit.amount,
+  });
+
+  const notification = await Notification.findOrCreateByDeliveryKey(deliveryKey, {
+    type: 'deposit',
+    depositId: deposit._id,
+    userId: deposit.userId,
+    asset: deposit.asset,
+    amount: deposit.amount,
+    handoff,
+    deliveryReference: handoff && (handoff.deliveryReference || handoff.reference || handoff.id),
+    status: 'pending',
+  });
+
+  try {
+    await Deposit.updateOne(
+      { _id: deposit._id },
+      {
+        $set: {
+          notificationStatus: 'sent',
+          notificationId: notification._id,
+          notificationSentAt: new Date(),
+        },
+      }
+    );
+  } catch (err) {
+    await Notification.deleteOne({ _id: notification._id });
+    throw err;
+  }
+
+  return {
+    depositId: deposit._id,
+    notificationId: notification._id,
+    deliveryKey,
+    alreadySent: false,
+  };
 }
 
 module.exports = {
   getBalances,
   getBalance,
-  getBalanceWithLedger,
-  applyCompensatingAdjustment,
+  creditConfirmedDeposit,
+  notifyDeposit,
 };

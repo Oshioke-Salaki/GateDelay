@@ -60,3 +60,74 @@ function formatCompactCurrency(value: number | null | undefined, locale: string)
     maximumFractionDigits: Math.abs(value) >= 10_000 ? 1 : 0,
   }).format(value);
 }
+
+export type AnalyticsUnit = "currency" | "percentage" | "token" | "count";
+
+export interface AnalyticsFormatOptions {
+  unit?: AnalyticsUnit;
+  token?: string;
+  locale?: string;
+  /** When true, percentage values are already expressed as 0-100 rather than 0-1. */
+  percentageIsWhole?: boolean;
+}
+
+/**
+ * Formats a value for an accessible analytics table cell using the same units
+ * and formatting rules as the corresponding chart series.
+ */
+export function formatAnalyticsValue(
+  value: number | null | undefined,
+  options: AnalyticsFormatOptions = {},
+): string {
+  const { unit = "count", token = "", locale = DEFAULT_LOCALE, percentageIsWhole = false } = options;
+
+  switch (unit) {
+    case "currency":
+      return formatCompactCurrency(value, locale);
+    case "percentage":
+      if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
+      return formatPercentage(percentageIsWhole ? value : value * 100, locale);
+    case "token":
+      return formatTokenAmount(value, token, locale);
+    case "count":
+    default:
+      if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
+      return new Intl.NumberFormat(locale, {
+        maximumFractionDigits: Number.isInteger(value) ? 0 : 2,
+      }).format(value);
+  }
+}
+
+/** Formats an analytics table column header, appending the unit label when relevant. */
+export function formatAnalyticsUnitLabel(unit: AnalyticsUnit, token = ""): string {
+  switch (unit) {
+    case "currency":
+      return "USD";
+    case "percentage":
+      return "%";
+    case "token":
+      return token || "Tokens";
+    case "count":
+    default:
+      return "";
+  }
+}
+
+/** Formats a timestamp for analytics table rows (e.g. chart x-axis labels). */
+export function formatAnalyticsTimestamp(
+  value: number | string | Date | null | undefined,
+  locale = DEFAULT_LOCALE,
+): string {
+  if (value === null || value === undefined) return "N/A";
+
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "N/A";
+
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
