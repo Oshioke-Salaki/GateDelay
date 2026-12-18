@@ -53,6 +53,9 @@ contract MarketFactory {
     error NotCanonicalMarketMaker();
     error MarketNotCanonical();
     error TransferFailed();
+    error NotResolution();
+    error ZeroResolution();
+    error InvalidResolution();
 
     // -------------------------------------------------------------------------
     // Types
@@ -103,6 +106,12 @@ contract MarketFactory {
     event MarketPaused(address indexed market);
     event MarketUnpaused(address indexed market);
     event MarketResolvedSynced(address indexed market, uint256 indexed marketId);
+    event ResolutionConfigured(address indexed resolution);
+    event MarketStatusChanged(
+        address indexed market,
+        MarketStatus oldStatus,
+        MarketStatus newStatus
+    );
 
     // -------------------------------------------------------------------------
     // Storage
@@ -115,6 +124,9 @@ contract MarketFactory {
 
     /// @notice Default approved resolver passed when creating canonical markets without an explicit resolver.
     address public defaultResolver;
+
+    /// @notice Resolution contract allowed to synchronize market lifecycle status.
+    address public resolution;
 
     /// @dev market address => MarketInfo
     mapping(address => MarketInfo) private _markets;
@@ -181,6 +193,16 @@ contract MarketFactory {
         if (msg.sender != governance) revert NotGovernance();
         if (enabled) positionToken.authoriseBurner(actor);
         else positionToken.revokeBurner(actor);
+    }
+
+    /// @notice Configure the Resolution contract used for market lifecycle updates.
+    function setResolution(address _resolution) external {
+        if (msg.sender != governance) revert NotGovernance();
+        if (_resolution == address(0)) revert ZeroResolution();
+        if (_resolution.code.length == 0) revert InvalidResolution();
+
+        resolution = _resolution;
+        emit ResolutionConfigured(_resolution);
     }
 
     function setGlobalSettlementPermission(address actor, bool enabled) external {
@@ -295,7 +317,7 @@ contract MarketFactory {
         if (_hasCanonicalMarket[market]) {
             IMarketMakerCanonical(marketMaker).setMarketPaused(_marketToCanonicalId[market], true);
         }
-        _markets[market].status = MarketStatus.PAUSED;
+        _setMarketStatus(market, MarketStatus.PAUSED);
 
         emit MarketPaused(market);
     }
@@ -311,7 +333,7 @@ contract MarketFactory {
         if (_hasCanonicalMarket[market]) {
             IMarketMakerCanonical(marketMaker).setMarketPaused(_marketToCanonicalId[market], false);
         }
-        _markets[market].status = MarketStatus.OPEN;
+        _setMarketStatus(market, MarketStatus.OPEN);
 
         emit MarketUnpaused(market);
     }
@@ -323,8 +345,16 @@ contract MarketFactory {
         if (marketMaker == address(0) || msg.sender != marketMaker) revert NotCanonicalMarketMaker();
         if (!_hasCanonicalMarket[market]) revert MarketNotCanonical();
 
-        _markets[market].status = MarketStatus.RESOLVED;
+        _setMarketStatus(market, MarketStatus.RESOLVED);
         emit MarketResolvedSynced(market, _marketToCanonicalId[market]);
+    }
+
+    /// @notice Synchronize status changes made by the configured Resolution contract.
+    function syncMarketStatus(address market, MarketStatus newStatus) external {
+        if (resolution == address(0) || msg.sender != resolution) revert NotResolution();
+        if (_markets[market].creator == address(0)) revert NotRegisteredMarket();
+
+        _setMarketStatus(market, newStatus);
     }
 
     // -------------------------------------------------------------------------
@@ -478,6 +508,12 @@ contract MarketFactory {
         positionToken.authorise(market);
 
         emit MarketCreated(market, msg.sender, collateralToken, resolutionDeadline);
+    }
+
+    function _setMarketStatus(address market, MarketStatus newStatus) internal {
+        MarketStatus oldStatus = _markets[market].status;
+        _markets[market].status = newStatus;
+        emit MarketStatusChanged(market, oldStatus, newStatus);
     }
 
     function _linkCanonicalMarket(CanonicalLinkParams memory params, string calldata metadataURI)

@@ -38,10 +38,12 @@ Minimum local variables:
 | `REDIS_URL` or `REDIS_HOST`/`REDIS_PORT` | `redis://127.0.0.1:6379` | Redis cache/rate-limit/job state |
 | `RPC_URL` or `BLOCKCHAIN_RPC_URL` | `http://127.0.0.1:8545` / Mantle RPC | Blockchain health and contract-facing services |
 | `AVIATION_STACK_API_KEY` | provider key | Live flight data |
+| `AVIATION_STACK_BASE_URL` | `https://api.aviationstack.com/v1` | Optional HTTPS AviationStack endpoint |
 | `GROQ_API_KEY` | provider key | AI analysis provider |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET` | strong secrets | Auth token signing |
 
 Provider keys may be omitted in development, but health checks will report the related dependency as `DEGRADED`.
+The AviationStack endpoint must use HTTPS; HTTP endpoints and redirects are rejected.
 
 ## MarketFactory event indexing
 

@@ -25,7 +25,7 @@ contract MarketSettlementTest is Test {
     address admin = address(0xBEEF2);
     address alice = address(0xA11CE);
     address bob = address(0xB0B);
-    address market = address(0xDEAD);
+    address market;
 
     function setUp() public {
         collateral = new ERC20Token(1_000_000);
@@ -35,7 +35,12 @@ contract MarketSettlementTest is Test {
         positionToken = new PositionToken(predictedFactory);
         factory = new MarketFactory(address(positionToken));
 
-        positionToken.authorise(market);
+        market = factory.createMarket(
+            address(collateral),
+            block.timestamp + 2 hours,
+            1 ether,
+            "ipfs://settlement-market"
+        );
 
         pool = new LiquidityPool(address(collateral), market);
 
@@ -52,9 +57,11 @@ contract MarketSettlementTest is Test {
             address(positionToken),
             address(priceOracle)
         );
+        factory.setResolution(address(resolution));
+        vm.prank(admin);
+        resolution.setMarketFactory(address(factory));
 
         pool.setResolution(address(resolution));
-        positionToken.authoriseBurner(address(resolution));
 
         resolution.registerMarket(market, address(pool), block.timestamp + 2 hours, ORACLE_FEED);
 
@@ -151,6 +158,63 @@ contract MarketSettlementTest is Test {
 
         vm.expectRevert(MarketSettlement.AlreadySettled.selector);
         settlement.processPayout(market, bob, 100 ether);
+    }
+
+    function test_initiateSettlement_revertsForUnregisteredPool() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        vm.expectRevert(MarketSettlement.InvalidPool.selector);
+        settlement.initiateSettlement(market, address(0xBAD));
+    }
+
+    function test_factoryStatus_tracksResolutionLifecycle() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+        assertEq(
+            uint256(factory.getMarketInfo(market).status),
+            uint256(MarketFactory.MarketStatus.RESOLVED)
+        );
+
+        resolution.dispute(market, "evidence");
+        assertEq(
+            uint256(factory.getMarketInfo(market).status),
+            uint256(MarketFactory.MarketStatus.DISPUTED)
+        );
+
+        vm.prank(admin);
+        resolution.settleDispute(market, Resolution.Outcome.NO);
+        assertEq(
+            uint256(factory.getMarketInfo(market).status),
+            uint256(MarketFactory.MarketStatus.RESOLVED)
+        );
+
+        vm.prank(admin);
+        resolution.cancelMarket(market);
+        assertEq(
+            uint256(factory.getMarketInfo(market).status),
+            uint256(MarketFactory.MarketStatus.CANCELLED)
+        );
+    }
+
+    function test_resolve_revertsForUndefinedOutcome() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        vm.expectRevert(Resolution.InvalidOutcome.selector);
+        resolution.resolve(market, Resolution.Outcome.NONE, bytes("data"));
+    }
+
+    function test_settleDispute_revertsForUndefinedOutcome() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+        resolution.dispute(market, "evidence");
+
+        vm.prank(admin);
+        vm.expectRevert(Resolution.InvalidOutcome.selector);
+        resolution.settleDispute(market, Resolution.Outcome.NONE);
     }
 
     function testFuzz_partialSettlement(uint128 amount1, uint128 amount2) public {

@@ -134,6 +134,13 @@ The `PositionToken`/`MarketFactory` pair is a separate market-registry stack;
 it does not currently create or configure markets in the LMSR
 `MarketMaker`/`Trading` stack. Deploying both does not connect their state.
 
+For the factory/Resolution lifecycle, configure both links after deployment:
+call `MarketFactory.setResolution(resolution)` as factory governance and
+`Resolution.setMarketFactory(factory)` as the Resolution admin. Resolution
+transitions then update and emit the factory market status; settlement
+initialization uses only the pool registered for that market and checks its
+market and collateral against the factory registry.
+
 The Backend reads deployed addresses from its own configuration (for example,
 `MARKET_CONTRACT_ADDRESS` and chain-specific `*_MARKET_ADDRESS` entries); copy
 the confirmed addresses from the broadcast record only after deployment.

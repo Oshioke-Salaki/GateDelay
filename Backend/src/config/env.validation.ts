@@ -50,6 +50,12 @@ export const envValidationSchema = Joi.object({
   TWITTER_OAUTH_CLIENT_ID: Joi.string().optional(),
 
   AVIATION_STACK_API_KEY: Joi.string().required(),
+  AVIATION_STACK_BASE_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional()
+    .messages({
+      'string.uri': 'AVIATION_STACK_BASE_URL must be a valid HTTPS URL',
+    }),
 
   BLOCKCHAIN_RPC_URL: Joi.string().uri().required().messages({
     'string.uri': 'BLOCKCHAIN_RPC_URL must be a valid URL',

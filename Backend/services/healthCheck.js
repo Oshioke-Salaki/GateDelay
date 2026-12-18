@@ -10,6 +10,7 @@ const mongoose = require('mongoose');
 const { ethers } = require('ethers');
 const Redis = require('ioredis');
 const axios = require('axios');
+const https = require('https');
 
 const { validateMarketMigrations } = require('./marketMigrationValidator');
 
@@ -153,10 +154,34 @@ async function checkAviationStack() {
     };
   }
 
+  const configuredBaseUrl =
+    process.env.AVIATION_STACK_BASE_URL || 'https://api.aviationstack.com/v1';
+  let baseUrl;
   try {
-    const response = await axios.get('http://api.aviationstack.com/v1/flights', {
+    const parsedBaseUrl = new URL(configuredBaseUrl);
+    if (
+      parsedBaseUrl.protocol !== 'https:' ||
+      parsedBaseUrl.username ||
+      parsedBaseUrl.password ||
+      parsedBaseUrl.search ||
+      parsedBaseUrl.hash
+    ) {
+      throw new Error();
+    }
+    baseUrl = `${parsedBaseUrl.origin}${parsedBaseUrl.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return {
+      status: 'DEGRADED',
+      error: 'AVIATION_STACK_BASE_URL must be a valid HTTPS URL',
+    };
+  }
+
+  try {
+    const response = await axios.get(`${baseUrl}/flights`, {
       params: { access_key: apiKey, limit: 1 },
       timeout: 5000,
+      maxRedirects: 0,
+      httpsAgent: new https.Agent({ rejectUnauthorized: true }),
     });
 
     const providerError = response.data?.error;
