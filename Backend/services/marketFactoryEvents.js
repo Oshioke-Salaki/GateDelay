@@ -45,8 +45,10 @@ class MarketFactoryEventsWatcher extends EventEmitter {
     this._contract = null;
     this._timer = null;
     this._lastBlock = null;
+    this._lastBlockHash = null;
     this._lastError = null;
     this._eventsSeen = 0;
+    this._checkpoints = [];
   }
 
   async _registerComponent() {
@@ -75,8 +77,83 @@ class MarketFactoryEventsWatcher extends EventEmitter {
         this.fromBlock != null
           ? this.fromBlock
           : Math.max(0, current - MAX_LOOKBACK_BLOCKS);
+      try {
+        const block = await this._provider.getBlock(this._lastBlock);
+        this._lastBlockHash = block ? block.hash : null;
+        if (this._lastBlockHash) {
+          this._recordCheckpoint(this._lastBlock, this._lastBlockHash);
+        }
+      } catch (err) {
+        this.logger.warn(`[MarketFactoryEvents] getBlock(${this._lastBlock}) failed: ${err.message}`);
+      }
     }
     this.logger.info(`[MarketFactoryEvents] watching ${this.contractAddress} on ${this.rpcUrl} (block ${current})`);
+  }
+
+  _recordCheckpoint(blockNumber, blockHash) {
+    if (blockNumber == null || !blockHash) return;
+    const existing = this._checkpoints.find((cp) => cp.blockNumber === blockNumber);
+    if (existing) {
+      existing.blockHash = blockHash;
+    } else {
+      this._checkpoints.push({ blockNumber, blockHash });
+      this._checkpoints.sort((a, b) => a.blockNumber - b.blockNumber);
+    }
+    if (this._checkpoints.length > MAX_LOOKBACK_BLOCKS) {
+      this._checkpoints.splice(0, this._checkpoints.length - MAX_LOOKBACK_BLOCKS);
+    }
+  }
+
+  async _verifyCheckpoint() {
+    if (this._lastBlock == null || !this._lastBlockHash) return null;
+    let block;
+    try {
+      block = await this._provider.getBlock(this._lastBlock);
+    } catch (err) {
+      this.logger.warn(`[MarketFactoryEvents] checkpoint getBlock(${this._lastBlock}) failed: ${err.message}`);
+      return null;
+    }
+    const actualHash = block ? block.hash : null;
+    if (actualHash && actualHash === this._lastBlockHash) {
+      return null;
+    }
+
+    const expectedHash = this._lastBlockHash;
+    const fromBlock = this._lastBlock;
+    this.logger.warn(
+      `[MarketFactoryEvents] reorg detected at block ${fromBlock}: expected ${expectedHash}, got ${actualHash}`,
+    );
+
+    // Walk back to the last known-good checkpoint.
+    let rewindTo = null;
+    const minBlock = Math.max(0, fromBlock - MAX_LOOKBACK_BLOCKS);
+    for (let i = this._checkpoints.length - 1; i >= 0; i -= 1) {
+      const cp = this._checkpoints[i];
+      if (cp.blockNumber >= fromBlock) continue;
+      if (cp.blockNumber < minBlock) break;
+      try {
+        const cpBlock = await this._provider.getBlock(cp.blockNumber);
+        if (cpBlock && cpBlock.hash === cp.blockHash) {
+          rewindTo = cp;
+          break;
+        }
+      } catch (err) {
+        this.logger.warn(`[MarketFactoryEvents] reorg walk getBlock(${cp.blockNumber}) failed: ${err.message}`);
+      }
+    }
+
+    if (rewindTo) {
+      this._lastBlock = rewindTo.blockNumber;
+      this._lastBlockHash = rewindTo.blockHash;
+      this._checkpoints = this._checkpoints.filter((cp) => cp.blockNumber <= rewindTo.blockNumber);
+    } else {
+      this._lastBlock = minBlock;
+      this._lastBlockHash = null;
+      this._checkpoints = this._checkpoints.filter((cp) => cp.blockNumber < minBlock);
+    }
+
+    this.emit('reorg', { fromBlock, expectedHash, actualHash, rewindTo: this._lastBlock });
+    return { fromBlock, expectedHash, actualHash, rewindTo: this._lastBlock };
   }
 
   async start() {
@@ -144,9 +221,20 @@ class MarketFactoryEventsWatcher extends EventEmitter {
       return [];
     }
 
+    await this._verifyCheckpoint();
+
     const from = this._lastBlock != null ? this._lastBlock + 1 : Math.max(0, current - MAX_LOOKBACK_BLOCKS);
     if (from > current) {
       this._lastBlock = current;
+      try {
+        const block = await this._provider.getBlock(current);
+        if (block && block.hash) {
+          this._lastBlockHash = block.hash;
+          this._recordCheckpoint(current, block.hash);
+        }
+      } catch (err) {
+        this.logger.warn(`[MarketFactoryEvents] getBlock(${current}) failed: ${err.message}`);
+      }
       return [];
     }
 
@@ -167,6 +255,7 @@ class MarketFactoryEventsWatcher extends EventEmitter {
         collateralToken: log.args.collateralToken,
         resolutionDeadline: log.args.resolutionDeadline ? log.args.resolutionDeadline.toString() : '0',
         blockNumber: log.blockNumber,
+        blockHash: log.blockHash || null,
         transactionHash: log.transactionHash,
       };
       events.push(event);
@@ -185,6 +274,7 @@ class MarketFactoryEventsWatcher extends EventEmitter {
             collateralToken: event.collateralToken,
             resolutionDeadline: event.resolutionDeadline,
             blockNumber: event.blockNumber,
+            blockHash: event.blockHash,
           });
         } catch (err) {
           this.logger.warn(`[MarketFactoryEvents] beat failed: ${err.message}`);
@@ -193,6 +283,15 @@ class MarketFactoryEventsWatcher extends EventEmitter {
     }
 
     this._lastBlock = current;
+    try {
+      const block = await this._provider.getBlock(current);
+      if (block && block.hash) {
+        this._lastBlockHash = block.hash;
+        this._recordCheckpoint(current, block.hash);
+      }
+    } catch (err) {
+      this.logger.warn(`[MarketFactoryEvents] getBlock(${current}) failed: ${err.message}`);
+    }
     return events;
   }
 
@@ -211,6 +310,7 @@ class MarketFactoryEventsWatcher extends EventEmitter {
       rpcUrl: this.rpcUrl,
       contractAddress: this.contractAddress,
       lastBlock: this._lastBlock,
+      lastBlockHash: this._lastBlockHash,
       eventsSeen: this._eventsSeen,
       lastError: this._lastError ? this._lastError.message : null,
     };

@@ -72,6 +72,103 @@ export class LedgerService {
 
     if (client) return run(client);
 
+    return this.withTransaction(run);
+  }
+
+  /**
+   * Reverse a previously credited deposit by appending a compensating ledger entry.
+   * The original entry is never updated or deleted, preserving an auditable history.
+   * Safe to call repeatedly with the same idempotency key.
+   * Pass `client` to run inside a caller-owned transaction.
+   */
+  async reverseDeposit(params: ReverseParams, client?: LedgerClient): Promise<ReverseResult> {
+    if (!params.idempotencyKey) throw new Error("idempotencyKey is required");
+    if (!params.originalEntryId) throw new Error("originalEntryId is required");
+    if (!params.reason) throw new Error("reason is required");
+
+    const run = async (c: LedgerClient): Promise<ReverseResult> => {
+      // 1. Look up the original entry and verify it is a deposit credit not already reversed.
+      const original = await c.query(
+        `SELECT id, user_id, asset, amount, type, reference_id
+           FROM ledger_entries
+          WHERE id = $1
+          FOR UPDATE`,
+        [params.originalEntryId]
+      );
+
+      if (original.rowCount === 0) {
+        throw new Error(`Original ledger entry not found: ${params.originalEntryId}`);
+      }
+
+      const row = (original as unknown as { rows?: Array<Record<string, unknown>> }).rows?.[0];
+      if (!row) {
+        throw new Error(`Original ledger entry not found: ${params.originalEntryId}`);
+      }
+      if (row.type !== "deposit") {
+        throw new Error(`Ledger entry ${params.originalEntryId} is not a deposit credit`);
+      }
+
+      const alreadyReversed = await c.query(
+        `SELECT id FROM ledger_entries WHERE reverses_entry_id = $1 LIMIT 1`,
+        [params.originalEntryId]
+      );
+      if ((alreadyReversed.rowCount ?? 0) > 0) {
+        return { reversed: false };
+      }
+
+      const originalAmount = String(row.amount);
+      const negatedAmount = originalAmount.startsWith("-")
+        ? originalAmount.slice(1)
+        : `-${originalAmount}`;
+
+      // 2. Append the compensating entry; idempotent on idempotency_key.
+      const inserted = await c.query(
+        `INSERT INTO ledger_entries
+           (idempotency_key, user_id, asset, amount, type, reference_id,
+            reverses_entry_id, reason, reorg_metadata)
+         VALUES ($1, $2, $3, $4, 'deposit_reversal', $5, $6, $7, $8)
+         ON CONFLICT (idempotency_key) DO NOTHING
+         RETURNING id`,
+        [
+          params.idempotencyKey,
+          row.user_id,
+          row.asset,
+          negatedAmount,
+          row.reference_id,
+          params.originalEntryId,
+          params.reason,
+          params.reorgMetadata ? JSON.stringify(params.reorgMetadata) : null,
+        ]
+      );
+
+      if (inserted.rowCount === 0) {
+        return { reversed: false }; // already reversed earlier
+      }
+
+      const insertedRow = (inserted as unknown as { rows?: Array<Record<string, unknown>> }).rows?.[0];
+
+      // 3. Only touch the cached balance when the ledger insert actually happened.
+      await c.query(
+        `INSERT INTO balances (user_id, asset, amount)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, asset)
+         DO UPDATE SET amount = balances.amount + EXCLUDED.amount
+         WHERE balances.amount + EXCLUDED.amount >= 0`,
+        [row.user_id, row.asset, negatedAmount]
+      );
+
+      return {
+        reversed: true,
+        entryId: insertedRow?.id !== undefined ? String(insertedRow.id) : undefined,
+      };
+    };
+
+    if (client) return run(client);
+
+    return this.withTransaction(run);
+  }
+
+  private async withTransaction<T>(run: (c: LedgerClient) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     try {
       await c.query("BEGIN");

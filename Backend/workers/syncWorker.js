@@ -3,7 +3,10 @@ const {
   syncQueue,
   syncMarketData,
   getSyncStatus,
+  finalizeReconciliationRun,
+  rewindAfterReorg,
 } = require('../services/syncService');
+const { onReorg } = require('../services/marketFactoryWatcher');
 const { log, withJobContext } = require('../utils/correlation');
 const {
   recordQueueFailure,
@@ -43,6 +46,40 @@ const startSyncWorker = () => {
       jobId: job.id,
       syncedItems: result.data.length,
     });
+
+    // #1584: make sure the reconciliation run is closed out so it stays
+    // queryable after a restart.
+    Promise.resolve(
+      finalizeReconciliationRun({
+        runId: result?.runId ?? job.data?.runId,
+        requestId: job.data?.requestId,
+        status: 'completed',
+        completedAt: new Date(),
+      }),
+    ).catch((error) => {
+      log('error', 'Failed to finalize reconciliation run', {
+        requestId: job.data?.requestId,
+        jobId: job.id,
+        error: error.message,
+      });
+    });
+
+    // #1585: a reorg detected during the sync must rewind derived projections
+    // before the next cycle runs.
+    if (result?.reorgDetected) {
+      Promise.resolve(
+        rewindAfterReorg({
+          requestId: job.data?.requestId,
+          reorg: result.reorg,
+        }),
+      ).catch((error) => {
+        log('error', 'Failed to rewind projections after reorg', {
+          requestId: job.data?.requestId,
+          jobId: job.id,
+          error: error.message,
+        });
+      });
+    }
   });
 
   syncQueue.on('failed', (job, error) => {
@@ -76,6 +113,36 @@ const startSyncWorker = () => {
       });
     });
   });
+
+  // #1585: react to chain reorganizations reported by the market-factory
+  // watcher by rewinding affected events and projections, then re-indexing.
+  if (typeof onReorg === 'function') {
+    onReorg(async (reorg) => {
+      await withJobContext(
+        'syncWorker.reorg',
+        { correlationId: reorg?.correlationId },
+        async ({ requestId }) => {
+          log('warn', 'Chain reorganization detected; rewinding projections', {
+            requestId,
+            previousBlockHash: reorg?.previousBlockHash,
+            newBlockHash: reorg?.newBlockHash,
+            blockNumber: reorg?.blockNumber,
+          });
+          try {
+            await rewindAfterReorg({ requestId, reorg });
+            await syncMarketData({ incremental: true, requestId });
+          } catch (error) {
+            log('error', 'Failed to rewind and re-index after reorg', {
+              requestId,
+              previousBlockHash: reorg?.previousBlockHash,
+              newBlockHash: reorg?.newBlockHash,
+              error: error.message,
+            });
+          }
+        },
+      );
+    });
+  }
 
   log('info', 'Market data sync worker started');
 };
