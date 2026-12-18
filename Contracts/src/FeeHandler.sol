@@ -69,6 +69,7 @@ contract FeeHandler is Ownable, ReentrancyGuard {
         uint256 newRecipientCount
     );
     event FeesDistributed(bytes32 indexed id, address indexed token, uint256 feeAmount);
+    event FeesClaimed(address indexed account, address indexed token, uint256 amount);
 
     // ── Errors ─────────────────────────────────────────────────────────────────
 
@@ -219,6 +220,37 @@ contract FeeHandler is Ownable, ReentrancyGuard {
         if (feeAmount == 0) revert ZeroAmount();
         if (!_structures[id].active) revert StructureNotActive(id);
         _distribute(token, feeAmount, id);
+    }
+
+    /**
+     * @notice Claim earned fees for the caller under a fee structure.
+     *         Pulls the fee from the caller (requires allowance) and distributes it
+     *         to the structure's recipients, emitting `FeesClaimed` so the caller can
+     *         verify settlement from the transaction receipt.
+     *
+     * @param token       ERC-20 token in which fees are denominated.
+     * @param grossAmount The gross (pre-fee) amount used to derive the fee.
+     * @param id          Fee structure to apply.
+     * @return feeAmount  Tokens collected and distributed.
+     * @dev Access: Caller permissions are checked against the sender or assigned roles.
+     * @dev Reverts: `ZeroAddress` if `token == address(0)` is true. `ZeroAmount` if `grossAmount ==
+     *     0` is true. `StructureNotActive` if `!_structures[id].active` is true.
+     */
+    function claimEarnedFees(address token, uint256 grossAmount, bytes32 id)
+        external
+        nonReentrant
+        returns (uint256 feeAmount)
+    {
+        if (token == address(0)) revert ZeroAddress();
+        if (grossAmount == 0) revert ZeroAmount();
+
+        feeAmount = calculateFee(grossAmount, id);
+        if (feeAmount == 0) return 0;
+
+        IERC20(token).safeTransferFrom(msg.sender, address(this), feeAmount);
+        _distribute(token, feeAmount, id);
+
+        emit FeesClaimed(msg.sender, token, feeAmount);
     }
 
     // ── Queries ────────────────────────────────────────────────────────────────

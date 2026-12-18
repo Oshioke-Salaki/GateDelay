@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { settingsService, UserSettings, type PersistenceStatus } from "@/lib/settings";
+import { useWallet } from "@/hooks/useWallet";
 
 // ─── Venue Capabilities & Fee Policy Types ─────────────────────────────────────
 
@@ -38,7 +39,12 @@ const DEFAULT_FEE_POLICY: FeePolicy = {
 // ─── useSettings Hook ─────────────────────────────────────────────────────────
 
 export function useSettings() {
-    const [settings, setSettings] = useState<UserSettings>(settingsService.getSettings());
+    const { account } = useWallet();
+    const connectedAccount = account ?? null;
+
+    const [settings, setSettings] = useState<UserSettings>(() =>
+        settingsService.getSettings(connectedAccount)
+    );
 
     const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>(settingsService.getPersistenceStatus());
 
@@ -47,46 +53,92 @@ export function useSettings() {
     }, []);
 
     useEffect(() => {
-        // Subscribe to settings changes
+        // Re-read immediately so trading preferences never leak between wallets
+        setSettings(settingsService.getSettings(connectedAccount));
+
+        // Subscribe to settings changes for the active account
         const unsubscribe = settingsService.subscribe((newSettings) => {
             setSettings(newSettings);
-        });
+        }, connectedAccount);
 
         return unsubscribe;
-    }, []);
+    }, [connectedAccount]);
 
-    const updateSettings = useCallback((updates: Partial<UserSettings>) => {
-        settingsService.updateSettings(updates);
-    }, []);
+    const updateSettings = useCallback(
+        (updates: Partial<UserSettings>) => {
+            settingsService.updateSettings(updates, connectedAccount);
+        },
+        [connectedAccount]
+    );
 
     const updateNestedSetting = useCallback(
         <K extends keyof UserSettings>(category: K, updates: Partial<UserSettings[K]>) => {
-            settingsService.updateNestedSetting(category, updates);
+            settingsService.updateNestedSetting(category, updates, connectedAccount);
         },
-        []
+        [connectedAccount]
     );
 
     const resetSettings = useCallback(() => {
-        settingsService.resetSettings();
-    }, []);
+        settingsService.resetSettings(connectedAccount);
+    }, [connectedAccount]);
 
-    const resetCategory = useCallback(<K extends keyof UserSettings>(category: K) => {
-        settingsService.resetCategory(category);
-    }, []);
+    const resetCategory = useCallback(
+        <K extends keyof UserSettings>(category: K) => {
+            settingsService.resetCategory(category, connectedAccount);
+        },
+        [connectedAccount]
+    );
 
     const exportSettings = useCallback(() => {
-        return settingsService.exportSettings();
-    }, []);
+        return settingsService.exportSettings(connectedAccount);
+    }, [connectedAccount]);
 
-    const importSettings = useCallback((json: string) => {
-        return settingsService.importSettings(json);
-    }, []);
+    const importSettings = useCallback(
+        (json: string) => {
+            return settingsService.importSettings(json, connectedAccount);
+        },
+        [connectedAccount]
+    );
+
+    // Account-scoped trading preferences (wallet-specific) vs browser-wide presentation settings
+    const tradingSettings = useMemo(() => settings.trading, [settings]);
+    const presentationSettings = useMemo(() => settings.presentation, [settings]);
+
+    const updateTradingSettings = useCallback(
+        (updates: Partial<UserSettings["trading"]>) => {
+            settingsService.updateNestedSetting("trading", updates, connectedAccount);
+        },
+        [connectedAccount]
+    );
+
+    const resetTradingSettings = useCallback(() => {
+        settingsService.resetCategory("trading", connectedAccount);
+    }, [connectedAccount]);
+
+    const updatePresentationSettings = useCallback(
+        (updates: Partial<UserSettings["presentation"]>) => {
+            settingsService.updateNestedSetting("presentation", updates, connectedAccount);
+        },
+        [connectedAccount]
+    );
+
+    const resetPresentationSettings = useCallback(() => {
+        settingsService.resetCategory("presentation", connectedAccount);
+    }, [connectedAccount]);
 
     return {
         settings,
+        account: connectedAccount,
+        isAccountConnected: connectedAccount !== null,
+        tradingSettings,
+        presentationSettings,
         persistenceStatus,
         updateSettings,
         updateNestedSetting,
+        updateTradingSettings,
+        resetTradingSettings,
+        updatePresentationSettings,
+        resetPresentationSettings,
         resetSettings,
         resetCategory,
         exportSettings,
@@ -117,6 +169,49 @@ export function useSettingCategory<K extends keyof UserSettings>(category: K) {
     };
 }
 
+// ─── useTradingSettings Hook ──────────────────────────────────────────────────
+
+/**
+ * Account-scoped trading preferences for the currently connected wallet.
+ * Falls back to defaults when no account is connected.
+ */
+export function useTradingSettings() {
+    const {
+        account,
+        isAccountConnected,
+        tradingSettings,
+        updateTradingSettings,
+        resetTradingSettings,
+    } = useSettings();
+
+    return {
+        account,
+        isAccountConnected,
+        tradingSettings,
+        updateTradingSettings,
+        resetTradingSettings,
+    };
+}
+
+// ─── usePresentationSettings Hook ─────────────────────────────────────────────
+
+/**
+ * Browser-wide presentation settings (shared across wallets).
+ */
+export function usePresentationSettings() {
+    const {
+        presentationSettings,
+        updatePresentationSettings,
+        resetPresentationSettings,
+    } = useSettings();
+
+    return {
+        presentationSettings,
+        updatePresentationSettings,
+        resetPresentationSettings,
+    };
+}
+
 // ─── useSetting Hook ──────────────────────────────────────────────────────────
 
 export function useSetting<K extends keyof UserSettings>(key: K) {
@@ -139,6 +234,9 @@ export function useSetting<K extends keyof UserSettings>(key: K) {
  * Re-renders whenever settings change (e.g. the active venue is switched).
  */
 export function useVenueCapabilities(): VenueCapabilities {
+    const { account } = useWallet();
+    const connectedAccount = account ?? null;
+
     const [capabilities, setCapabilities] = useState<VenueCapabilities>(() =>
         DEFAULT_VENUE_CAPABILITIES
     );
@@ -148,8 +246,8 @@ export function useVenueCapabilities(): VenueCapabilities {
             setCapabilities(DEFAULT_VENUE_CAPABILITIES);
 
         read();
-        return settingsService.subscribe(() => read());
-    }, []);
+        return settingsService.subscribe(() => read(), connectedAccount);
+    }, [connectedAccount]);
 
     return capabilities;
 }
@@ -161,6 +259,9 @@ export function useVenueCapabilities(): VenueCapabilities {
  * Re-renders whenever settings change (e.g. the fee policy or active venue changes).
  */
 export function useFeePolicy(): FeePolicy {
+    const { account } = useWallet();
+    const connectedAccount = account ?? null;
+
     const [feePolicy, setFeePolicy] = useState<FeePolicy>(() =>
         DEFAULT_FEE_POLICY
     );
@@ -169,8 +270,8 @@ export function useFeePolicy(): FeePolicy {
         const read = () => setFeePolicy(DEFAULT_FEE_POLICY);
 
         read();
-        return settingsService.subscribe(() => read());
-    }, []);
+        return settingsService.subscribe(() => read(), connectedAccount);
+    }, [connectedAccount]);
 
     return feePolicy;
 }

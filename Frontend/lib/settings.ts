@@ -143,6 +143,135 @@ export const DEFAULT_SETTINGS: UserSettings = {
 };
 
 const STORAGE_KEY = SETTINGS_STORAGE_KEY;
+const BROWSER_SETTINGS_KEY = `${SETTINGS_STORAGE_KEY}:browser:v2`;
+const ACCOUNT_SETTINGS_PREFIX = `${SETTINGS_STORAGE_KEY}:account:v2:`;
+const SETTINGS_SCHEMA_VERSION = 2;
+
+function accountStorageKey(account: string): string {
+  return `${ACCOUNT_SETTINGS_PREFIX}${account.trim().toLowerCase()}`;
+}
+
+function isAccountStorageKey(key: string | null): key is string {
+  return typeof key === "string" && key.startsWith(ACCOUNT_SETTINGS_PREFIX);
+}
+
+export type BrowserSettings = Pick<
+  UserSettings,
+  "theme" | "language" | "currency" | "dateFormat" | "timeFormat" | "notifications" | "privacy" | "display"
+>;
+
+export type AccountTradingSettings = UserSettings["trading"];
+
+export const DEFAULT_BROWSER_SETTINGS: BrowserSettings = {
+  theme: DEFAULT_SETTINGS.theme,
+  language: DEFAULT_SETTINGS.language,
+  currency: DEFAULT_SETTINGS.currency,
+  dateFormat: DEFAULT_SETTINGS.dateFormat,
+  timeFormat: DEFAULT_SETTINGS.timeFormat,
+  notifications: { ...DEFAULT_SETTINGS.notifications },
+  privacy: { ...DEFAULT_SETTINGS.privacy },
+  display: { ...DEFAULT_SETTINGS.display },
+};
+
+export const DEFAULT_ACCOUNT_TRADING_SETTINGS: AccountTradingSettings = {
+  ...DEFAULT_SETTINGS.trading,
+};
+
+function splitSettings(settings: UserSettings): {
+  browser: BrowserSettings;
+  trading: AccountTradingSettings;
+} {
+  return {
+    browser: {
+      theme: normalizeTheme(settings.theme),
+      language: settings.language,
+      currency: settings.currency,
+      dateFormat: settings.dateFormat,
+      timeFormat: settings.timeFormat,
+      notifications: { ...settings.notifications },
+      privacy: { ...settings.privacy },
+      display: { ...settings.display },
+    },
+    trading: { ...settings.trading },
+  };
+}
+
+function mergeBrowserSettings(parsed: unknown): BrowserSettings {
+  const source: Record<string, unknown> =
+    parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  const merged = { ...DEFAULT_BROWSER_SETTINGS, ...source, theme: normalizeTheme(source.theme) };
+  return {
+    ...merged,
+    notifications: { ...DEFAULT_BROWSER_SETTINGS.notifications, ...(merged.notifications as object) },
+    privacy: { ...DEFAULT_BROWSER_SETTINGS.privacy, ...(merged.privacy as object) },
+    display: { ...DEFAULT_BROWSER_SETTINGS.display, ...(merged.display as object) },
+  } as BrowserSettings;
+}
+
+function mergeAccountTradingSettings(parsed: unknown): AccountTradingSettings {
+  const source: Record<string, unknown> =
+    parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  return { ...DEFAULT_ACCOUNT_TRADING_SETTINGS, ...source } as AccountTradingSettings;
+}
+
+function composeSettings(
+  browser: BrowserSettings,
+  trading: AccountTradingSettings
+): UserSettings {
+  return {
+    ...browser,
+    notifications: { ...browser.notifications },
+    privacy: { ...browser.privacy },
+    display: { ...browser.display },
+    trading: { ...trading },
+  };
+}
+
+function readLegacySettings(): UserSettings | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return mergePersistedSettings(JSON.parse(raw));
+  } catch (error) {
+    reportError("Failed to read legacy settings during migration", error);
+    return null;
+  }
+}
+
+/**
+ * Idempotent, versioned migration from the legacy single-key settings blob to
+ * the split browser-wide and account-scoped namespaces. The legacy key is only
+ * removed after both new keys have been written successfully, so a failure
+ * never loses data.
+ */
+export function migrateLegacySettings(account?: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const legacyRaw = window.localStorage.getItem(STORAGE_KEY);
+    if (!legacyRaw) return false;
+    const legacy = mergePersistedSettings(JSON.parse(legacyRaw));
+    const { browser, trading } = splitSettings(legacy);
+
+    const browserPayload = JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...browser });
+    window.localStorage.setItem(BROWSER_SETTINGS_KEY, browserPayload);
+
+    if (account) {
+      const key = accountStorageKey(account);
+      if (!window.localStorage.getItem(key)) {
+        window.localStorage.setItem(
+          key,
+          JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...trading })
+        );
+      }
+    }
+
+    window.localStorage.removeItem(STORAGE_KEY);
+    return true;
+  } catch (error) {
+    reportError("Failed to migrate legacy settings", error);
+    return false;
+  }
+}
 
 const SUPPORTED_THEMES: readonly Theme[] = ["light", "dark", "system"];
 const SUPPORTED_LANGUAGES = ["en", "es", "fr", "de", "zh", "ja"];
@@ -261,12 +390,23 @@ function mergePersistedSettings(parsed: unknown): UserSettings {
 export class SettingsService {
   private persistenceStatus: PersistenceStatus = "not-saved";
   private persistenceListeners = new Set<(status: PersistenceStatus) => void>();
+  private browserSettings: BrowserSettings = DEFAULT_BROWSER_SETTINGS;
+  private accountTrading: AccountTradingSettings = DEFAULT_ACCOUNT_TRADING_SETTINGS;
+  private account: string | null = null;
   private settings: UserSettings = DEFAULT_SETTINGS;
   private listeners: Set<(settings: UserSettings) => void> = new Set();
   private storageListener: ((event: StorageEvent) => void) | null = null;
 
   constructor() {
     if (typeof window !== "undefined") {
+      try {
+        migrateLegacySettings();
+        const storedBrowser = localStorage.getItem(BROWSER_SETTINGS_KEY);
+        if (storedBrowser) {
+          this.browserSettings = mergeBrowserSettings(JSON.parse(storedBrowser));
+          this.persistenceStatus = "persisted";
+        }
+      } catch (e) {
       const storage = getStorage();
       if (!storage) {
         // Storage is blocked: operate in memory-only mode and report it.
@@ -283,8 +423,47 @@ export class SettingsService {
           reportError("Failed to load settings from localStorage", e);
         }
       }
+      this.settings = composeSettings(this.browserSettings, this.accountTrading);
       this.registerStorageListener();
     }
+  }
+
+  getAccount(): string | null {
+    return this.account;
+  }
+
+  /**
+   * Switches the active account scope. Loads that account's trading
+   * preferences from its namespaced key, or falls back to defaults when
+   * disconnected (null/empty) or when no stored slice exists.
+   */
+  setAccount(account: string | null): void {
+    const normalized = account && account.trim() ? account.trim().toLowerCase() : null;
+    if (normalized === this.account) return;
+    this.account = normalized;
+
+    if (typeof window !== "undefined") {
+      try {
+        migrateLegacySettings(this.account);
+      } catch (error) {
+        reportError("Failed to migrate legacy settings for account", error);
+      }
+    }
+
+    let nextTrading: AccountTradingSettings = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    if (this.account && typeof window !== "undefined") {
+      try {
+        const stored = window.localStorage.getItem(accountStorageKey(this.account));
+        if (stored) {
+          nextTrading = mergeAccountTradingSettings(JSON.parse(stored));
+        }
+      } catch (error) {
+        reportError("Failed to load account trading settings", error);
+      }
+    }
+    this.accountTrading = nextTrading;
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.listeners.forEach((listener) => this.notify(listener, this.settings));
   }
 
   getSettings(): UserSettings {
@@ -295,8 +474,23 @@ export class SettingsService {
     return this.settings[key];
   }
 
+  getBrowserSettings(): BrowserSettings {
+    return this.browserSettings;
+  }
+
+  getAccountTradingSettings(): AccountTradingSettings {
+    return this.accountTrading;
+  }
+
   updateSettings(updates: Partial<UserSettings>): void {
-    this.settings = { ...this.settings, ...updates };
+    const { trading, ...browserUpdates } = updates;
+    if (Object.keys(browserUpdates).length > 0) {
+      this.browserSettings = mergeBrowserSettings({ ...this.browserSettings, ...browserUpdates });
+    }
+    if (trading) {
+      this.accountTrading = mergeAccountTradingSettings({ ...this.accountTrading, ...trading });
+    }
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
@@ -304,26 +498,46 @@ export class SettingsService {
     category: K,
     updates: Partial<UserSettings[K]>
   ): void {
-    this.settings = {
-      ...this.settings,
-      [category]: {
-        ...(this.settings[category] as any),
-        ...(updates as any),
-      },
-    };
+    if (category === "trading") {
+      this.updateAccountTradingSettings(updates as Partial<AccountTradingSettings>);
+      return;
+    }
+    const current = this.settings[category] as any;
+    const merged = { ...current, ...(updates as any) };
+    this.browserSettings = mergeBrowserSettings({ ...this.browserSettings, [category]: merged });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.saveAndNotify();
+  }
+
+  updateAccountTradingSettings(updates: Partial<AccountTradingSettings>): void {
+    this.accountTrading = mergeAccountTradingSettings({ ...this.accountTrading, ...updates });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
   resetSettings(): void {
-    this.settings = DEFAULT_SETTINGS;
+    this.browserSettings = { ...DEFAULT_BROWSER_SETTINGS };
+    this.accountTrading = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
   resetCategory<K extends keyof UserSettings>(category: K): void {
-    this.settings = {
-      ...this.settings,
-      [category]: DEFAULT_SETTINGS[category],
-    };
+    if (category === "trading") {
+      this.resetAccountTradingSettings();
+      return;
+    }
+    this.browserSettings = mergeBrowserSettings({
+      ...this.browserSettings,
+      [category]: (DEFAULT_BROWSER_SETTINGS as any)[category],
+    });
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
+    this.saveAndNotify();
+  }
+
+  resetAccountTradingSettings(): void {
+    this.accountTrading = { ...DEFAULT_ACCOUNT_TRADING_SETTINGS };
+    this.settings = composeSettings(this.browserSettings, this.accountTrading);
     this.saveAndNotify();
   }
 
@@ -340,7 +554,10 @@ export class SettingsService {
         reportError("Failed to import settings", new Error("Unsupported or invalid settings document"));
         return false;
       }
-      this.settings = next;
+      const { browser, trading } = splitSettings(next);
+      this.browserSettings = browser;
+      this.accountTrading = trading;
+      this.settings = composeSettings(this.browserSettings, this.accountTrading);
       this.saveAndNotify();
       return true;
     } catch (e) {
@@ -374,9 +591,23 @@ export class SettingsService {
   }
 
   private saveAndNotify(): void {
-    const status: PersistenceStatus = safeSetItem(STORAGE_KEY, JSON.stringify(this.settings))
-      ? "persisted"
-      : "session-only";
+    let status: PersistenceStatus = "session-only";
+    try {
+      if (typeof window === "undefined") throw new Error("Browser storage is unavailable");
+      window.localStorage.setItem(
+        BROWSER_SETTINGS_KEY,
+        JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...this.browserSettings })
+      );
+      if (this.account) {
+        window.localStorage.setItem(
+          accountStorageKey(this.account),
+          JSON.stringify({ version: SETTINGS_SCHEMA_VERSION, ...this.accountTrading })
+        );
+      }
+      status = "persisted";
+    } catch (error) {
+      reportError("Failed to save settings to localStorage", error);
+    }
     if (status !== this.persistenceStatus) {
       this.persistenceStatus = status;
       this.persistenceListeners.forEach((listener) => this.notify(listener, status));
@@ -410,14 +641,42 @@ export class SettingsService {
       const storage = getStorage();
       if (!storage || event.storageArea !== storage) return;
 
-      let next: UserSettings;
-      if (event.newValue === null) {
-        // Another tab removed the key; fall back to the defaults like a fresh load.
-        next = { ...DEFAULT_SETTINGS };
-      } else {
-        next = mergePersistedSettings(JSON.parse(event.newValue));
+      if (event.key === BROWSER_SETTINGS_KEY) {
+        const nextBrowser =
+          event.newValue === null
+            ? { ...DEFAULT_BROWSER_SETTINGS }
+            : mergeBrowserSettings(JSON.parse(event.newValue));
+        this.browserSettings = nextBrowser;
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+        return;
       }
-      this.applyRemoteSettings(next);
+
+      if (isAccountStorageKey(event.key)) {
+        if (!this.account || event.key !== accountStorageKey(this.account)) return;
+        const nextTrading =
+          event.newValue === null
+            ? { ...DEFAULT_ACCOUNT_TRADING_SETTINGS }
+            : mergeAccountTradingSettings(JSON.parse(event.newValue));
+        this.accountTrading = nextTrading;
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+        return;
+      }
+
+      if (event.key === STORAGE_KEY) {
+        // Legacy key touched by an older tab; migrate and reload.
+        migrateLegacySettings(this.account);
+        const storedBrowser = window.localStorage.getItem(BROWSER_SETTINGS_KEY);
+        if (storedBrowser) {
+          this.browserSettings = mergeBrowserSettings(JSON.parse(storedBrowser));
+        }
+        if (this.account) {
+          const storedAccount = window.localStorage.getItem(accountStorageKey(this.account));
+          if (storedAccount) {
+            this.accountTrading = mergeAccountTradingSettings(JSON.parse(storedAccount));
+          }
+        }
+        this.applyRemoteSettings(composeSettings(this.browserSettings, this.accountTrading));
+      }
     } catch (error) {
       // A malformed remote payload must never corrupt local state.
       reportError("Failed to apply cross-tab settings update", error);
@@ -432,6 +691,8 @@ export class SettingsService {
   private applyRemoteSettings(next: UserSettings): void {
     if (JSON.stringify(next) === JSON.stringify(this.settings)) return;
     this.settings = next;
+    this.browserSettings = splitSettings(next).browser;
+    this.accountTrading = splitSettings(next).trading;
     this.listeners.forEach((listener) => this.notify(listener, this.settings));
   }
 }

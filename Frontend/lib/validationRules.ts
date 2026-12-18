@@ -198,3 +198,66 @@ export function validateCollateralAddress(value: string): true | string {
     return true;
   } catch (error) { return error instanceof Error ? error.message : "Invalid collateral address"; }
 }
+
+// ─── Metadata Link Sanitization ──────────────────────────────────────────────
+
+/** URI schemes approved for clickable metadata links. */
+export const APPROVED_METADATA_LINK_SCHEMES = ["https:", "http:", "ipfs:"] as const;
+
+/** Default public IPFS gateway used to resolve `ipfs://` links. */
+export const DEFAULT_IPFS_GATEWAY = "https://ipfs.io/ipfs/";
+
+/**
+ * Normalizes an external metadata link and returns a safe, clickable URL.
+ *
+ * - Trims surrounding whitespace and rejects empty input.
+ * - Parses with the `URL` constructor, so relative URLs and malformed input
+ *   are rejected.
+ * - Permits only approved schemes (`https:`, `http:`, `ipfs:`). Executable
+ *   schemes such as `javascript:`, `data:`, and `vbscript:` are rejected.
+ * - `ipfs:` links are rewritten to a safe gateway URL (the CID is validated
+ *   and path segments are preserved).
+ *
+ * Returns `null` when the input is not a safe link, so callers can render
+ * plain, non-clickable text or omit the link entirely.
+ */
+export function sanitizeMetadataUrl(
+  value: unknown,
+  ipfsGateway: string = DEFAULT_IPFS_GATEWAY,
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  const scheme = parsed.protocol.toLowerCase();
+  if (!(APPROVED_METADATA_LINK_SCHEMES as readonly string[]).includes(scheme)) {
+    return null;
+  }
+
+  if (scheme === "ipfs:") {
+    // `new URL("ipfs://CID/path")` yields host = CID and pathname = "/path".
+    const cid = parsed.host;
+    if (!cid || !/^[A-Za-z0-9]+$/.test(cid)) return null;
+    const suffix = parsed.pathname && parsed.pathname !== "/" ? parsed.pathname : "";
+    try {
+      const gateway = new URL(ipfsGateway);
+      if (gateway.protocol !== "https:" && gateway.protocol !== "http:") return null;
+      const base = gateway.href.endsWith("/") ? gateway.href : `${gateway.href}/`;
+      return `${base}${cid}${suffix}`;
+    } catch {
+      return null;
+    }
+  }
+
+  // http(s): require a non-empty host.
+  if (!parsed.host) return null;
+
+  return parsed.href;
+}

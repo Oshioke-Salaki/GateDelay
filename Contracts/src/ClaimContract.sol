@@ -66,7 +66,7 @@ contract ClaimContract {
     event ClaimValidated(uint256 indexed claimId, bool eligible, uint256 payoutAmount);
     event ClaimRejected(uint256 indexed claimId, string reason);
     event ClaimApproved(uint256 indexed claimId, uint256 payoutAmount);
-    event ClaimPaid(uint256 indexed claimId, uint256 payoutAmount);
+    event ClaimPaid(uint256 indexed claimId, address indexed claimant, uint256 payoutAmount);
     event ClaimPayoutRateUpdated(ClaimType indexed claimType, uint256 newRateBps);
     event OwnerUpdated(address indexed previousOwner, address indexed newOwner);
 
@@ -218,7 +218,7 @@ contract ClaimContract {
         claim.status = ClaimStatus.PAID;
         claim.processedAt = block.timestamp;
 
-        emit ClaimPaid(claimId, claim.payoutAmount);
+        emit ClaimPaid(claimId, claim.claimant, claim.payoutAmount);
     }
 
     /// @notice Update the payout rate for a claim type.
