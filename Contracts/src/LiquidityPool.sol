@@ -2,6 +2,8 @@
 pragma solidity ^0.8.20;
 
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {IERC20 as OZIERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "./MarketFactory.sol";
 
 /// @dev Minimal ERC20 interface for collateral token interactions.
@@ -104,7 +106,7 @@ contract LiquidityPool is ReentrancyGuard {
         ) revert MarketFinalised();
 
         // Transfer collateral from caller (requires prior approval)
-        collateralToken.transferFrom(msg.sender, address(this), amount);
+        _pullCollateral(msg.sender, amount);
 
         // Calculate LP tokens to mint
         uint256 lpMinted;
@@ -144,7 +146,7 @@ contract LiquidityPool is ReentrancyGuard {
         totalLiquidity -= collateralOut;
 
         // Transfer collateral to caller
-        collateralToken.transfer(msg.sender, collateralOut);
+        _pushCollateral(msg.sender, collateralOut);
 
         emit LiquidityChanged(msg.sender, false, collateralOut, lpAmount);
     }
@@ -198,6 +200,22 @@ contract LiquidityPool is ReentrancyGuard {
         if (msg.sender != resolution) revert NotResolution();
         if (amount > totalLiquidity) revert InsufficientPoolBalance();
         totalLiquidity -= amount;
-        collateralToken.transfer(to, amount);
+        _pushCollateral(to, amount);
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal helpers
+    // -------------------------------------------------------------------------
+
+    /// @dev Pulls collateral via SafeERC20 so a token that returns `false` (or
+    ///      reverts) can never mint LP claims for collateral that never arrived.
+    function _pullCollateral(address from, uint256 amount) private {
+        SafeERC20.safeTransferFrom(OZIERC20(address(collateralToken)), from, address(this), amount);
+    }
+
+    /// @dev Pays collateral via SafeERC20 so a failed transfer reverts instead
+    ///      of reporting a completed withdrawal or payout.
+    function _pushCollateral(address to, uint256 amount) private {
+        SafeERC20.safeTransfer(OZIERC20(address(collateralToken)), to, amount);
     }
 }
