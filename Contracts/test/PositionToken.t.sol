@@ -80,6 +80,27 @@ event TransferBatch(
         factory.authorise(address(market));
     }
 
+    function test_mintRejectsNoncanonicalIdsForNamespaceAndGlobalMinters() public {
+        uint256 id = token.yesId(address(market));
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        market.mint(alice, id | 2, 1);
+
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        market.mint(alice, id | (uint256(1) << 162), 1);
+
+        PositionToken globalToken = new PositionToken(address(this));
+        globalToken.authoriseGlobalSettlement(address(this));
+        uint256[] memory ids = new uint256[](2);
+        uint256[] memory amounts = new uint256[](2);
+        ids[0] = id;
+        ids[1] = id | 3;
+        amounts[0] = 1;
+        amounts[1] = 1;
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        globalToken.mintBatch(alice, ids, amounts, "");
+        assertEq(globalToken.balanceOf(alice, id), 0);
+    }
+
     // =========================================================================
     // Unit tests — task 1.7
     // =========================================================================

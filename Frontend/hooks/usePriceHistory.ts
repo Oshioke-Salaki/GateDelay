@@ -3,8 +3,28 @@
 import { useEffect, useState } from "react";
 import type { PricePoint } from "@/components/chart/PriceChart";
 
+/** Resolves the effective reduced-motion preference from the OS and the application. */
+function useReducedMotionPreference(): boolean {
+  const [reduced, setReduced] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const appPreference = document.documentElement.dataset.reducedMotion;
+    const update = () => setReduced(query.matches || appPreference === "true" || appPreference === "reduce");
+    update();
+    if (typeof query.addEventListener === "function") {
+      query.addEventListener("change", update);
+      return () => query.removeEventListener("change", update);
+    }
+    query.addListener(update);
+    return () => query.removeListener(update);
+  }, []);
+  return reduced;
+}
+
 /** The configured indexer must return timestamped outcome quotes, never spot asset prices. */
 export function usePriceHistory(marketId?: string, suppliedData?: PricePoint[]) {
+  const reducedMotion = useReducedMotionPreference();
   const [state, setState] = useState<{ key?: string; data: PricePoint[]; loading: boolean; error: string | null }>({ data: [], loading: false, error: null });
   useEffect(() => {
     if (suppliedData !== undefined) return;
@@ -30,6 +50,6 @@ export function usePriceHistory(marketId?: string, suppliedData?: PricePoint[]) 
     })();
     return () => controller.abort();
   }, [marketId, suppliedData]);
-  if (suppliedData !== undefined) return { data: suppliedData, loading: false, error: null };
-  return state.key === marketId ? state : { data: [], loading: true, error: null };
+  if (suppliedData !== undefined) return { data: suppliedData, loading: false, error: null, reducedMotion };
+  return state.key === marketId ? { ...state, reducedMotion } : { data: [], loading: true, error: null, reducedMotion };
 }

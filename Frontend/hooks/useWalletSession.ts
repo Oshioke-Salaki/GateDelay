@@ -63,6 +63,38 @@ function parseSession(raw: string | null): SessionData | null {
   }
 }
 
+// In-memory fallback used when browser storage is unavailable/blocked.
+let memorySession: SessionData | null = null;
+
+function readStoredSession(): SessionData | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SessionData;
+  } catch {
+    // Storage blocked or invalid data; fall back to memory-only mode.
+    return memorySession;
+  }
+}
+
+function writeStoredSession(data: SessionData): void {
+  memorySession = data;
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(data));
+  } catch {
+    // Storage blocked; memory-only mode keeps the session usable.
+  }
+}
+
+function removeStoredSession(): void {
+  memorySession = null;
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Storage blocked; nothing to remove.
+  }
+}
+
 export function useWalletSession() {
   const { address, isConnected } = useAccount();
   const { disconnect } = useDisconnect();
@@ -92,6 +124,22 @@ export function useWalletSession() {
       setIsRenewalNeeded(false);
       setTimeLeft(null);
     }
+  const saveSession = useCallback((walletAddress: string) => {
+    const expiresAt = Date.now() + SESSION_TIMEOUT;
+    const newSession: SessionData = {
+      walletAddress,
+      expiresAt,
+      createdAt: Date.now(),
+    };
+    writeStoredSession(newSession);
+    setSession(newSession);
+  }, []);
+
+  const clearSession = useCallback(() => {
+    removeStoredSession();
+    setSession(null);
+    setIsRenewalNeeded(false);
+    setTimeLeft(null);
   }, []);
 
   const broadcastEvent = useCallback(
@@ -214,6 +262,15 @@ export function useWalletSession() {
         if (event.type === "expire") {
           disconnectRef.current();
         }
+    if (isConnected && address) {
+      const parsed = readStoredSession();
+      if (
+        parsed &&
+        parsed.walletAddress === address &&
+        parsed.expiresAt > Date.now()
+      ) {
+        setSession(parsed);
+        return;
       }
     };
 

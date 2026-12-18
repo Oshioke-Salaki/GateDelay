@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useWebSocketContext } from "@/app/components/WebSocketProvider";
 import { PriceUpdate } from "./useWebSocket";
+import { useReducedMotion } from "./useReducedMotion";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -35,6 +36,7 @@ export function usePriceUpdates(options: UsePriceUpdatesOptions) {
 
     const [priceData, setPriceData] = useState<Map<string, PriceData>>(new Map());
     const [isLoading, setIsLoading] = useState(true);
+    const reducedMotion = useReducedMotion();
 
     // ─── Subscribe/Unsubscribe ────────────────────────────────────────────────
 
@@ -124,6 +126,7 @@ export function usePriceUpdates(options: UsePriceUpdatesOptions) {
         isLoading,
         isConnected: websocket.isConnected,
         connectionStatus: websocket.status,
+        reducedMotion,
         getPrice,
         getCurrentPrice,
         getPriceChange,
@@ -135,7 +138,7 @@ export function usePriceUpdates(options: UsePriceUpdatesOptions) {
 // ─── Single Market Hook ───────────────────────────────────────────────────────
 
 export function useSinglePriceUpdate(marketId: string) {
-    const { prices, isLoading, isConnected, connectionStatus, getPrice } = usePriceUpdates({
+    const { prices, isLoading, isConnected, connectionStatus, reducedMotion, getPrice } = usePriceUpdates({
         marketIds: [marketId],
         autoSubscribe: true,
     });
@@ -152,5 +155,6 @@ export function useSinglePriceUpdate(marketId: string) {
         isConnected,
         connectionStatus,
         isStale,
+        reducedMotion,
     };
 }

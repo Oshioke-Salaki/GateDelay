@@ -11,10 +11,8 @@ import {IERC1155Receiver} from "@openzeppelin/contracts/token/ERC1155/IERC1155Re
 ///         The outcome occupies the two lowest bits, so the market address is shifted
 ///         clear of the outcome encoding and distinct market/outcome pairs always map
 ///         to distinct ids (e.g. markets 2 and 3 no longer collide on NO).
-/// @dev Compatibility: this is a breaking change to the id encoding. Ids minted under
-///      the previous `(market << 1) | {1,2}` scheme are not valid under the new scheme
-///      and must be migrated (burn old ids / re-mint under the new encoding) or handled
-///      via a versioned encoding before upgrading a live deployment.
+/// @dev Legacy ids from `(market << 1) | {1,2}` may overlap the new namespace.
+///      Migrate legacy balances to a separate deployment before switching integrations.
 contract PositionToken {
     // -------------------------------------------------------------------------
     // Custom errors
@@ -400,15 +398,18 @@ contract PositionToken {
     // -------------------------------------------------------------------------
     /// @dev Returns the market encoded in the high bits of a position id.
     function _marketOf(uint256 id) internal pure returns (address) {
-        return address(uint160(id >> 2));
+        uint256 market = id >> 2;
+        if (market == 0 || market > type(uint160).max || (id & 3) > 1) revert InvalidTokenId();
+        return address(uint160(market));
     }
 
     /// @dev Enforces that `minter` may mint `id` (its own market namespace or global settlement).
     function _requireMintPermission(address minter, uint256 id) internal view {
-        if (_globalSettlement[minter]) return;
         address market = _authorisedMinters[minter];
-        if (market == address(0)) revert UnauthorisedMinter();
-        if (_marketOf(id) != market) revert InvalidTokenId();
+        bool global = _globalSettlement[minter];
+        if (!global && market == address(0)) revert UnauthorisedMinter();
+        address tokenMarket = _marketOf(id);
+        if (!global && tokenMarket != market) revert InvalidTokenId();
     }
 
     function _mint(address to, uint256 id, uint256 amount) internal {
