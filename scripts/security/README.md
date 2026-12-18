@@ -23,8 +23,8 @@ publishes a **Malware bot** commit status on the scanned PR head SHA. A finding
 fails the status; incomplete scans produce an error rather than a pass.
 
 The bot uses `workflow_run`, which loads its workflow from the default branch.
-Checkout is pinned to `github.workflow_sha`, the trusted workflow commit, rather
-than any PR or upstream-run commit. This avoids the public-repository Actions
+Checkout uses the repository's trusted default branch, never a PR or
+upstream-run commit. This avoids the public-repository Actions
 policy that blocks `pull_request_target` by default.
 It fetches added/modified files as Git blobs through the API, without checking out
 PR code, installing packages, or running PR scripts. It uses the automatic
@@ -51,6 +51,13 @@ groups: if a merge queue is enabled, use **Malware guard** as the required queue
 check rather than requiring **Malware bot** on merge groups. No
 `pull_request_target` policy override is needed. Missing bot runs must never be
 treated as a passing status.
+
+For an existing PR without a bot report, after deploying this workflow to the
+default branch, open Actions > PR malware bot > Run workflow. Select the default
+branch and enter the PR number (for example `1603`). This scans the current open
+PR head and posts or updates its comment and status, without running PR code.
+The manual run only recovers the bot report; rerun Malware guard separately if
+its full-tree check is missing.
 
 Run bot tests locally with:
 

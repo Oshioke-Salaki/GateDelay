@@ -1,0 +1,367 @@
+title,body,labels
+"FRONTEND-086: Show a preflight summary for batch trades","Backlog item 226
+
+Display each selected market, outcome, share quantity, and estimated collateral requirement before any batch wallet prompts.","frontend"
+"FRONTEND-087: Report partial success for batch trading","Backlog item 227
+
+Keep confirmed batch items separate from failed or unsubmitted items, and provide a retry action that excludes completed trades.","frontend"
+"FRONTEND-088: Allow cancellation between batch-trade submissions","Backlog item 228
+
+Stop submitting additional batch items when the user cancels while continuing to track transactions already broadcast.","frontend"
+"FRONTEND-089: Validate aggregate batch collateral requirements","Backlog item 229
+
+Calculate combined collateral requirements across selected markets and explain which items exceed the available balance.","frontend"
+"FRONTEND-090: Support per-market quantities in a trade batch","Backlog item 230
+
+Allow different quantities for individual markets and recalculate the batch summary without overwriting other selected quantities.","frontend"
+"FRONTEND-091: Export a batch execution summary","Backlog item 231
+
+Provide a downloadable record of each batch item, its final status, transaction hash, and failure reason.","frontend"
+"FRONTEND-092: Compare bridge routes by net destination amount","Backlog item 232
+
+Present route-specific fees and expected destination amounts using the selected assets and networks.","frontend"
+"FRONTEND-093: Show bridge quote expiry and require refresh","Backlog item 233
+
+Display a quote expiry countdown and prevent submission using an expired bridge route.","frontend"
+"FRONTEND-094: Validate destination address formats by network","Backlog item 234
+
+Apply destination-network address validation rather than accepting one address format across every supported bridge route.","frontend"
+"FRONTEND-095: Warn when the bridge recipient differs from the connected wallet","Backlog item 235
+
+Highlight an alternate recipient and require explicit acknowledgement before bridging funds to that address.","frontend"
+"FRONTEND-096: Add a destination gas funding estimate to bridge previews","Backlog item 236
+
+Explain whether the recipient will have sufficient native gas to use or withdraw the destination asset.","frontend"
+"FRONTEND-097: Distinguish bridge allowance from bridge transfer approval","Backlog item 237
+
+Present token permission and actual bridge submission as separate actions with their own amounts and destinations.","frontend"
+"FRONTEND-098: Add a wallet-scoped withdrawal address book","Backlog item 238
+
+Let users save and label withdrawal destinations by account, network, and asset without sharing them across unrelated wallets.","frontend"
+"FRONTEND-099: Detect withdrawal address changes after paste","Backlog item 239
+
+Keep the reviewed withdrawal address visible and invalidate confirmation if the address changes before submission.","frontend"
+"FRONTEND-100: Warn about missing destination tags or memos","Backlog item 240
+
+For networks requiring a memo or destination tag, make the field explicit and block incomplete transfers.","frontend"
+"FRONTEND-101: Generate deposit QR payloads with network and asset identity","Backlog item 241
+
+Include the supported network and token identity in deposit QR data instead of displaying an ambiguous address alone.","frontend"
+"FRONTEND-102: Provide an accessible manual alternative to QR deposits","Backlog item 242
+
+Expose selectable address, network, token, and memo details alongside every deposit QR code.","frontend"
+"FRONTEND-103: Add alert hysteresis to prevent repeated threshold notifications","Backlog item 243
+
+Let users configure a reset band so prices oscillating around one threshold do not repeatedly fire the same alert.","frontend"
+"FRONTEND-104: Support temporary snoozing of individual alerts","Backlog item 244
+
+Allow alerts to be paused until a selected time while preserving their threshold and delivery preferences.","frontend"
+"FRONTEND-105: Preview alert behavior before saving","Backlog item 245
+
+Explain the trigger direction, threshold, reset behavior, and notification channel using a sample price movement.","frontend"
+"FRONTEND-106: Mark alerts attached to closed or removed markets","Backlog item 246
+
+Identify alerts whose market is no longer eligible and offer explicit archive or reassignment actions.","frontend"
+"FRONTEND-107: Add quiet hours with an explicit alert time zone","Backlog item 247
+
+Let users configure notification quiet hours and preview their behavior when local daylight-saving offsets change.","frontend"
+"FRONTEND-108: Show remaining alert quota before creation","Backlog item 248
+
+Display the account alert limit and current usage, and explain how to free a slot when the limit is reached.","frontend"
+"FRONTEND-109: Explain portfolio cost-basis methodology","Backlog item 249
+
+Label whether displayed cost basis uses weighted average or another supported method, including how fees and transfers are treated.","frontend"
+"FRONTEND-110: Separate realized and unrealized portfolio results","Backlog item 250
+
+Display realized settlement gains separately from current mark-to-market changes with consistent date filters.","frontend"
+"FRONTEND-111: Identify positions that cannot currently be valued","Backlog item 251
+
+Show an explicit unpriced position state and explain its effect on portfolio totals instead of treating unavailable prices as zero.","frontend"
+"FRONTEND-112: Provide transaction fee details in the original fee asset","Backlog item 252
+
+Display native gas, collateral fees, and converted estimates separately so fees in different assets are not conflated.","frontend"
+"FRONTEND-113: Decode multisig calldata into readable operation fields","Backlog item 253
+
+Show the recognized method, arguments, token amounts, and target address while retaining access to the raw calldata.","frontend"
+"FRONTEND-114: Simulate multisig execution before collecting approvals","Backlog item 254
+
+Display a simulation result and likely balance changes, and invalidate the preview if transaction details change.","frontend"
+"FRONTEND-115: Explain stale approvals after a multisig signer-policy change","Backlog item 255
+
+Identify proposals affected by signer or threshold changes and show which approvals still count under the current policy.","frontend"
+"FRONTEND-116: Add a local transaction memo editing history","Backlog item 256
+
+Keep an account-scoped history of memo edits and distinguish user annotations from immutable on-chain transaction information.","frontend"
+"FRONTEND-117: Show dispute deadlines using a server-calibrated clock","Backlog item 257
+
+Calculate remaining submission and appeal time from a measured server-time offset and flag significant local clock drift.","frontend"
+"FRONTEND-118: Calculate evidence file checksums before submission","Backlog item 258
+
+Show a file checksum and size in the evidence preview so users can verify which document will be submitted.","frontend"
+"FRONTEND-119: Preview supported evidence file types safely","Backlog item 259
+
+Render allowed evidence formats in a constrained preview and provide a download-only fallback for unsupported formats.","frontend"
+"FRONTEND-120: Require acknowledgement before publishing personal evidence","Backlog item 260
+
+Explain that uploaded dispute evidence may be publicly retrievable and let users remove personal information before publishing.","frontend"
+"FRONTEND-121: Distinguish IPNS names from their resolved content versions","Backlog item 261
+
+Show both the mutable IPNS reference and the currently resolved immutable CID in decentralized feed views.","frontend"
+"FRONTEND-122: Show verification results for retrieved feed content","Backlog item 262
+
+Display whether retrieved content matches its expected hash and prevent an unverified result from looking verified.","frontend"
+"FRONTEND-123: Add a controlled local-data reset screen","Backlog item 263
+
+Let users select which account-scoped caches, transaction annotations, and preferences to clear, with a preview of the effect.","frontend"
+"FRONTEND-124: Disambiguate wallet labels containing confusable characters","Backlog item 264
+
+Display the canonical address beside wallet nicknames and warn when visually similar Unicode labels could be mistaken for each other.","frontend"
+"FRONTEND-125: Restore focus and reading position after trade detail navigation","Backlog item 265
+
+Preserve the originating list position and focused item when users return from a market or transaction detail route.","frontend"
+"FRONTEND-126: Provide a printable market resolution summary","Backlog item 266
+
+Generate a readable summary containing market identity, resolution criteria, outcome, evidence references, and relevant transaction links.","frontend"
+"FRONTEND-127: Expose keyboard shortcuts with an opt-out setting","Backlog item 267
+
+Document and implement scoped trading navigation shortcuts while preventing shortcuts from firing inside editable form fields.","frontend"
+"BACKEND-076: Persist API-key metadata and hashed credentials","Backlog item 268
+
+Move API-key records and hash indexes into durable storage so valid credentials and revocations survive restarts.","backend"
+"BACKEND-077: Enforce API-key scopes at the endpoint boundary","Backlog item 269
+
+Map each protected endpoint to explicit scopes and reject keys that lack the required operation permission.","backend"
+"BACKEND-078: Support bounded grace periods during API-key rotation","Backlog item 270
+
+Allow an explicitly configured overlap between old and new keys and retire the old key automatically at the end of that period.","backend"
+"BACKEND-079: Invalidate cached API-key authorization after revocation","Backlog item 271
+
+Propagate key revocation to every replica and authorization cache within a documented maximum delay.","backend"
+"BACKEND-080: Harden API-key validation against credential probing","Backlog item 272
+
+Use consistent error responses and appropriately protected credential comparisons, with tests covering malformed and unknown keys.","backend"
+"BACKEND-081: Apply retention limits to API-key usage analytics","Backlog item 273
+
+Aggregate older usage events and expire raw records so per-key analytics cannot grow indefinitely.","backend"
+"BACKEND-082: Enforce API-key quotas atomically across replicas","Backlog item 274
+
+Use shared counters so concurrent requests routed to different servers cannot independently consume the same remaining quota.","backend"
+"BACKEND-083: Add validated network restrictions to API keys","Backlog item 275
+
+Support optional CIDR allowlists using trusted proxy-derived client addresses and reject malformed network policies.","backend"
+"BACKEND-084: Expire API keys automatically","Backlog item 276
+
+Persist an expiry timestamp, reject expired credentials during validation, and update key listings without requiring manual revocation.","backend"
+"BACKEND-085: Record API-key lifecycle events without recording secrets","Backlog item 277
+
+Audit key creation, rotation, expiry, scope changes, and revocation while storing only safe key identifiers.","backend"
+"BACKEND-086: Persist favorites and synchronization versions","Backlog item 278
+
+Replace process-local favorites state with durable records and retain synchronization versions across server restarts.","backend"
+"BACKEND-087: Resolve concurrent favorites updates through version checks","Backlog item 279
+
+Require an expected version or equivalent conflict policy so one device cannot silently overwrite changes made by another.","backend"
+"BACKEND-088: Keep deletion tombstones for favorites synchronization","Backlog item 280
+
+Retain bounded deletion records so an offline device cannot restore favorites that were intentionally removed elsewhere.","backend"
+"BACKEND-089: Make favorites bulk synchronization transactional","Backlog item 281
+
+Validate the complete synchronization request and apply its additions and removals atomically or return explicit per-item outcomes.","backend"
+"BACKEND-090: Respect user privacy settings in market recommendations","Backlog item 282
+
+Define which user activity may influence recommendations and exclude information the user has opted out of sharing or processing.","backend"
+"BACKEND-091: Normalize equivalent search requests before caching","Backlog item 283
+
+Canonicalize whitespace, case, omitted defaults, and filter ordering so equivalent searches share one cache entry.","backend"
+"BACKEND-092: Provide deterministic search ordering for equal sort values","Backlog item 284
+
+Add stable tie-breakers so repeated searches do not reorder equivalent results or duplicate items across pages.","backend"
+"BACKEND-093: Search beyond the first upstream flight-results page","Backlog item 285
+
+Fetch or index enough upstream pages to support accurate filtering and totals instead of treating one limited batch as the entire result set.","backend"
+"BACKEND-094: Invalidate search results when a flight is corrected","Backlog item 286
+
+Track changes affecting searchable fields so corrected flight numbers, airports, and statuses do not remain discoverable only under stale values.","backend"
+"BACKEND-095: Enforce balanced double-entry ledger postings","Backlog item 287
+
+Validate that each completed ledger operation balances debits and credits within each asset and reject incomplete posting groups.","backend"
+"BACKEND-096: Use exact asset units throughout balance mutations","Backlog item 288
+
+Represent amounts in integer base units or validated decimal strings and reject values exceeding the configured asset precision.","backend"
+"BACKEND-097: Separate pending, reserved, and spendable balance movements","Backlog item 289
+
+Define explicit transitions for reservations and releases so pending operations cannot spend funds already reserved elsewhere.","backend"
+"BACKEND-098: Require unique business references on ledger operations","Backlog item 290
+
+Prevent duplicate postings across retries by enforcing a durable uniqueness key for each originating business operation.","backend"
+"BACKEND-099: Rebuild balance projections from immutable ledger entries","Backlog item 291
+
+Provide a resumable reconciliation command that regenerates balance views and reports differences without modifying historical entries.","backend"
+"BACKEND-100: Separate external cash flows from investment performance","Backlog item 292
+
+Classify deposits, withdrawals, and transfers independently from trading returns in portfolio performance calculations.","backend"
+"BACKEND-101: Persist valuation timestamps and price sources in portfolio snapshots","Backlog item 293
+
+Store the pricing source and valuation time for each snapshot so historical results can be traced to the data used.","backend"
+"BACKEND-102: Mark incomplete portfolio valuations explicitly","Backlog item 294
+
+Return missing-price coverage and unpriced asset lists with totals so downstream clients can distinguish partial valuations.","backend"
+"BACKEND-103: Backfill missing portfolio snapshots through bounded jobs","Backlog item 295
+
+Create resumable jobs for gaps in scheduled snapshots and label reconstructed values separately from observations captured at the time.","backend"
+"BACKEND-104: Rate-limit verification-code resends by destination and account","Backlog item 296
+
+Apply a resend cooldown and shared attempt limits that remain effective across replicas and alternate request routes.","backend"
+"BACKEND-105: Consume verification codes with atomic attempt accounting","Backlog item 297
+
+Update remaining attempts and consume successful codes atomically so simultaneous requests cannot bypass attempt limits.","backend"
+"BACKEND-106: Bind verification codes to their intended action","Backlog item 298
+
+Separate codes for login, contact changes, withdrawals, and account recovery so a code issued for one purpose cannot authorize another.","backend"
+"BACKEND-107: Invalidate older verification codes after a replacement is issued","Backlog item 299
+
+Define a single active challenge policy and prevent previously issued codes from remaining valid after resend or contact changes.","backend"
+"BACKEND-108: Identify flight occurrences by service date and leg","Backlog item 300
+
+Normalize flight identifiers using airline, service date, origin, destination, and operating leg to distinguish repeated flight numbers.","backend"
+"BACKEND-109: Normalize codeshare flights to the operating service","Backlog item 301
+
+Associate marketing flight numbers with the operating flight while preserving the original user-selected identifier.","backend"
+"BACKEND-110: Distinguish diverted flights from cancellations and delays","Backlog item 302
+
+Define explicit status mapping and resolution handling for diversions so they are not silently classified as ordinary delays.","backend"
+"BACKEND-111: Preserve scheduled-flight revisions alongside actual observations","Backlog item 303
+
+Keep the original schedule, revised schedule, and actual event times as separate fields for reproducible resolution decisions.","backend"
+"BACKEND-112: Record conflicting aviation-provider observations","Backlog item 304
+
+Retain provider-specific values and apply a documented precedence or review policy when flight observations disagree.","backend"
+"BACKEND-113: Return retry guidance on temporary upstream failures","Backlog item 305
+
+Use appropriate retry headers and bounded retry metadata so clients do not immediately repeat requests during provider outages.","backend"
+"BACKEND-114: Support conditional reads for stable public market resources","Backlog item 306
+
+Implement ETag or equivalent validators with safe cache headers so unchanged public resources can return lightweight responses.","backend"
+"BACKEND-115: Publish a machine-readable API compatibility manifest","Backlog item 307
+
+Expose supported API versions, feature capabilities, and relevant schema identifiers so clients can detect incompatible deployments before mutations.","backend"
+"CONTRACTS-066: Support typed off-chain multisig approvals","Backlog item 308
+
+Add an optional typed approval format binding the wallet, chain, operation nonce, target, value, calldata hash, and expiry.","contracts"
+"CONTRACTS-067: Support contract-wallet signatures for off-chain multisig approvals","Backlog item 309
+
+Validate contract signers through an explicit contract-signature interface when using the off-chain approval extension.","contracts"
+"CONTRACTS-068: Version multisig signer policies on pending operations","Backlog item 310
+
+Associate pending operations with an explicit signer-policy version and document how policy changes affect outstanding approvals.","contracts"
+"CONTRACTS-069: Add explicit cancellation of unexecuted multisig operations","Backlog item 311
+
+Define who may cancel a proposal, distinguish cancellation from rejection, and prevent cancelled operations from becoming executable.","contracts"
+"CONTRACTS-070: Bound multisig readiness updates after signer changes","Backlog item 312
+
+Avoid recomputing readiness across an unlimited transaction history during signer or threshold updates.","contracts"
+"CONTRACTS-071: Add caller-supplied salts to timelock operation identifiers","Backlog item 313
+
+Allow otherwise identical delayed operations to have distinct, auditable identifiers without depending on accidental timestamp differences.","contracts"
+"CONTRACTS-072: Support predecessor dependencies between timelock operations","Backlog item 314
+
+Allow an operation to require successful execution of a specified predecessor and reject execution when that dependency is incomplete.","contracts"
+"CONTRACTS-073: Delay changes that reduce the timelock minimum delay","Backlog item 315
+
+Require reductions of the minimum delay to follow a delayed authorization process rather than taking immediate effect.","contracts"
+"CONTRACTS-074: Expire timelock operations after a defined execution window","Backlog item 316
+
+Introduce an explicit expiry policy so a ready operation cannot remain executable indefinitely without renewed approval.","contracts"
+"CONTRACTS-075: Validate permit domains after chain-ID changes","Backlog item 317
+
+Ensure ERC20 permit signatures are bound to the current chain and cannot reuse a stale deployment-time signing domain after a fork.","contracts"
+"CONTRACTS-076: Reject noncanonical permit signatures","Backlog item 318
+
+Validate signature recovery inputs and reject malformed or noncanonical signatures while preserving correct permit nonce behavior.","contracts"
+"CONTRACTS-077: Freeze quorum denominators at proposal snapshot time","Backlog item 319
+
+Use a proposal-specific supply snapshot so minting or burning during voting cannot silently change the quorum target.","contracts"
+"CONTRACTS-078: Bind governance execution to the approved action hash","Backlog item 320
+
+Verify the complete target, value, and calldata commitment at execution so approved proposals cannot execute substituted actions.","contracts"
+"CONTRACTS-079: Bound returndata copied from proposal execution targets","Backlog item 321
+
+Protect execution and error reporting from targets returning excessively large success or revert payloads.","contracts"
+"CONTRACTS-080: Introduce a minimum delay between proposal creation and voting","Backlog item 322
+
+Define a snapshot and voting-start delay that prevents same-block borrowed balances from immediately determining a proposal outcome.","contracts"
+"CONTRACTS-081: Version fee configurations used by queued operations","Backlog item 323
+
+Bind delayed or signed operations to an explicit fee policy and define how a later fee update affects their execution.","contracts"
+"CONTRACTS-082: Prevent administrative rescue of assets reserved for users","Backlog item 324
+
+Track reserved balances separately from recoverable surplus and reject rescue operations that would consume user obligations.","contracts"
+"CONTRACTS-083: Define deterministic allocation of reward rounding dust","Backlog item 325
+
+Specify how fractional reward remainders accumulate and are distributed so claim order cannot unfairly capture residual balances.","contracts"
+"CONTRACTS-084: Separate staking principal from the funded reward budget","Backlog item 326
+
+Ensure reward payouts cannot consume staked principal when the reward and staking assets are the same token.","contracts"
+"CONTRACTS-085: Require beneficiary acceptance when transferring vesting rights","Backlog item 327
+
+Add a two-step beneficiary change or equivalent opt-in process so vesting rights cannot be accidentally assigned to an unusable destination.","contracts"
+"CONTRACTS-086: Preserve already vested amounts when a schedule is cancelled","Backlog item 328
+
+Define cancellation accounting that separates earned amounts from unvested amounts and prevents recovery of beneficiary entitlements.","contracts"
+"CONTRACTS-087: Cap cumulative bond redemption against remaining entitlement","Backlog item 329
+
+Track partial redemptions and prevent multiple redemption paths from exceeding the bond balance or maturity entitlement.","contracts"
+"CONTRACTS-088: Define unearned-premium refunds for cancelled coverage","Backlog item 330
+
+Specify a consistent cancellation policy and calculate refundable premium from the covered period and policy state.","contracts"
+"CONTRACTS-089: Reserve insurance capacity across all active policies","Backlog item 331
+
+Account for aggregate coverage commitments before issuing new policies so available collateral is not promised repeatedly.","contracts"
+"CONTRACTS-090: Prevent duplicate insurance payouts for the same covered event","Backlog item 332
+
+Bind claims to a policy and normalized event identity, with explicit handling of amendments and rejected submissions.","contracts"
+"CONTRACTS-091: Apply KYC expiry consistently to privileged market actions","Backlog item 333
+
+Define which actions require a currently valid credential and ensure expiry is evaluated at execution rather than only at enrollment.","contracts"
+"CONTRACTS-092: Minimize personal information stored in KYC records","Backlog item 334
+
+Use minimal attestations or commitments for public-chain verification and document which identity information must remain off-chain.","contracts"
+"CONTRACTS-093: Define pending-fund treatment after eligibility revocation","Backlog item 335
+
+Specify how an eligibility change affects existing deposits, unsettled positions, and already-authorized exits without ambiguous fund ownership.","contracts"
+"CONTRACTS-094: Define wrapper dust handling across token decimal conversions","Backlog item 336
+
+Track rounding remainders explicitly when converting between collateral units and outcome-share units, including repeat wrap and unwrap cycles.","contracts"
+"CONTRACTS-095: Enforce native-value acceptance rules on wrapper entry points","Backlog item 337
+
+Define which wrapper methods may receive native currency and reject unexpected value rather than leaving unexplained trapped funds.","contracts"
+"CONTRACTS-096: Refund unused collateral after exact-output swaps","Backlog item 338
+
+Return unspent input assets according to the execution result and ensure allowances and internal balances do not retain user surplus.","contracts"
+"CONTRACTS-097: Add minimum-output protection to liquidity provision","Backlog item 339
+
+Allow liquidity providers to specify minimum LP shares and transaction expiry before deposits are accepted.","contracts"
+"CONTRACTS-098: Test donation-based share inflation across pools and vaults","Backlog item 340
+
+Model first-deposit and direct-donation scenarios and establish protections that prevent later depositors from receiving unfairly rounded shares.","contracts"
+"CONTRACTS-099: Bound staking emissions by configured reward periods","Backlog item 341
+
+Define start and end timestamps for funded reward campaigns and stop accrual outside their authorized periods.","contracts"
+"CONTRACTS-100: Define bad-debt allocation after insolvent liquidations","Backlog item 342
+
+Specify how unrecovered debt is recorded and allocated when collateral cannot cover a position, including partial liquidation sequences.","contracts"
+"CONTRACTS-101: Release only remaining order escrow on partial-fill cancellation","Backlog item 343
+
+Reconcile filled quantities, accrued fees, and reserved assets before returning escrow for a cancelled order.","contracts"
+"CONTRACTS-102: Add an explicit self-trade policy to the order book","Backlog item 344
+
+Define and enforce whether matching orders from the same account are rejected, cancelled, or handled under a documented policy.","contracts"
+"CONTRACTS-103: Define atomicity when emergency actions span several contracts","Backlog item 345
+
+Specify whether a failed downstream pause must revert the entire action or produce an observable partial-emergency state with recovery steps.","contracts"
+"CONTRACTS-104: Reject nonmonotonic oracle update sequences","Backlog item 346
+
+Track provider round or sequence identity and prevent older observations from replacing newer accepted oracle values.","contracts"
+"CONTRACTS-105: Apply a real rolling window to circuit-breaker metrics","Backlog item 347
+
+Define how old successes and failures expire from the health window so stale failures cannot indefinitely dominate current circuit state.","contracts"

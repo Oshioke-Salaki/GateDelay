@@ -1,4 +1,18 @@
-import type { Hash, PublicClient } from 'viem';
+type Hash = `0x${string}`;
+
+/** The client methods needed to track a transaction and its replacements. */
+export interface TransactionOutcomeClient {
+  waitForTransactionReceipt(parameters: {
+    hash: Hash;
+    onReplaced: (replacement: Replacement) => void;
+  }): Promise<{ transactionHash: Hash; status: 'success' | 'reverted' }>;
+  getTransaction(parameters: { hash: Hash }): Promise<{
+    from: string;
+    to?: string | null;
+    value: bigint;
+    input: string;
+  }>;
+}
 
 /**
  * When a wallet replaces a pending transaction (same nonce), viem's
@@ -33,7 +47,10 @@ export function looksLikeCancel(tx: {
   );
 }
 
-export async function waitForOutcome(client: PublicClient, hash: Hash): Promise<TxOutcome> {
+export async function waitForOutcome(
+  client: TransactionOutcomeClient,
+  hash: Hash,
+): Promise<TxOutcome> {
   let replacement: Replacement | undefined;
   const receipt = await client.waitForTransactionReceipt({
     hash,
@@ -42,8 +59,12 @@ export async function waitForOutcome(client: PublicClient, hash: Hash): Promise<
     },
   });
 
-  const finalHash = receipt.transactionHash as Hash;
-  const done = (kind: TxOutcome['kind']): TxOutcome => ({ kind, hash: finalHash, originalHash: hash });
+  const finalHash = receipt.transactionHash;
+  const done = (kind: TxOutcome['kind']): TxOutcome => ({
+    kind,
+    hash: finalHash,
+    originalHash: hash,
+  });
 
   if (!replacement && finalHash === hash) {
     return done(receipt.status === 'success' ? 'confirmed' : 'reverted');
@@ -74,5 +95,9 @@ export function applyOutcome(tx: TrackedTx, outcome: TxOutcome): TrackedTx {
   if (outcome.hash !== tx.hash) previous.add(tx.hash);
   previous.add(outcome.originalHash);
   previous.delete(outcome.hash);
-  return { hash: outcome.hash, previousHashes: [...previous], status: outcome.kind };
+  return {
+    hash: outcome.hash,
+    previousHashes: [...previous],
+    status: outcome.kind,
+  };
 }

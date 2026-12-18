@@ -1,4 +1,16 @@
-import { IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsPositive,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class GenerateReceiptDto {
   @Matches(/^[A-Za-z0-9_-]{1,128}$/)
