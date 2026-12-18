@@ -1,21 +1,67 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { createHash, randomBytes } from 'crypto';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { BlockchainService } from '../blockchain/blockchain.service';
 import { TransactionReceipt, ReceiptData } from './receipt.entity';
 import { GenerateReceiptDto, SearchReceiptsDto } from './receipt.dto';
 
 @Injectable()
-export class ReceiptService implements OnModuleInit {
-  constructor(
-    @InjectModel('Receipt') private readonly receipts: Model<TransactionReceipt>,
-    private readonly blockchain: BlockchainService,
-  ) {}
+export class ReceiptService {
+  constructor(@InjectModel('ReceiptShare') private readonly shares: Model<any>) {}
 
-  async onModuleInit() {
-    // Enforce uniqueness before accepting requests, including when autoIndex is disabled.
-    await this.receipts.createIndexes();
+  private receipts = new Map<string, TransactionReceipt>();
+  private receiptsByUser = new Map<string, string[]>();
+
+  generateReceipt(
+    userId: string,
+    transactionHash: string,
+    marketId: string,
+    amount: number,
+    type: 'buy' | 'sell' | 'redeem',
+  ): TransactionReceipt {
+    const receipt: TransactionReceipt = {
+      id: uuidv4(),
+      transactionHash,
+      userId,
+      marketId,
+      amount,
+      type,
+      status: 'pending',
+      timestamp: new Date(),
+    };
+
+    this.receipts.set(receipt.id, receipt);
+
+    if (!this.receiptsByUser.has(userId)) {
+      this.receiptsByUser.set(userId, []);
+    }
+    this.receiptsByUser.get(userId)!.push(receipt.id);
+
+    return receipt;
+  }
+
+  confirmReceipt(
+    receiptId: string,
+    blockNumber: number,
+    blockHash: string,
+    gasUsed: number,
+    gasPrice: number,
+  ): TransactionReceipt {
+    const receipt = this.receipts.get(receiptId);
+    if (!receipt) {
+      throw new NotFoundException('Receipt not found');
+    }
+
+    receipt.status = 'confirmed';
+    receipt.blockNumber = blockNumber;
+    receipt.blockHash = blockHash;
+    receipt.gasUsed = gasUsed;
+    receipt.gasPrice = gasPrice;
+    receipt.confirmedAt = new Date();
+
+    return receipt;
   }
 
   private async providerFor(chainId: number) {
@@ -107,6 +153,11 @@ export class ReceiptService implements OnModuleInit {
     return (await this.refreshWithEvidence(receiptId)).receipt;
   }
 
+  exportReceipt(
+    receiptId: string,
+    format: 'json' | 'csv' | 'pdf' = 'json',
+  ): string | Buffer {
+    const receiptData = this.getReceiptWithBlockchainData(receiptId);
   async getReceipt(receiptId: string): Promise<TransactionReceipt> {
     const receipt = await this.receipts.findOne({ id: receiptId }).lean().exec();
     if (!receipt) throw new NotFoundException('Receipt not found');
@@ -133,26 +184,88 @@ export class ReceiptService implements OnModuleInit {
       ];
       return rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
     }
-    return `PDF Receipt for ${data.receipt.id}`;
+
+    if (format !== 'pdf') throw new BadRequestException('Unsupported export format');
+    const lines = ['GateDelay Transaction Receipt', ...Object.entries(receiptData.receipt)
+      .map(([key, value]) => key + ': ' + (value instanceof Date ? value.toISOString() : String(value)))];
+    const escape = (text: string) => text.replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&');
+    const content = 'BT /F1 10 Tf 40 800 Td 14 TL ' + lines.flatMap(line => {
+      const chunks = line.match(/.{1,85}/g) || [''];
+      return chunks.map(chunk => '(' + escape(chunk) + ') Tj T*');
+    }).join(' ') + ' ET';
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      '<< /Length ' + Buffer.byteLength(content) + ' >>\nstream\n' + content + '\nendstream',
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [0];
+    objects.forEach((object, index) => {
+      offsets.push(Buffer.byteLength(pdf));
+      pdf += (index + 1) + ' 0 obj\n' + object + '\nendobj\n';
+    });
+    const xref = Buffer.byteLength(pdf);
+    pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.slice(1)
+      .map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('');
+    pdf += 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+    return Buffer.from(pdf);
   }
 
-  async shareReceipt(receiptId: string): Promise<{ shareToken: string; expiresAt: Date }> {
-    await this.getReceipt(receiptId);
-    return {
-      shareToken: Buffer.from(`${receiptId}:${Date.now()}`).toString('base64'),
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-    };
+  async shareReceipt(receiptId: string, ownerId: string) {
+    const receipt = this.getReceipt(receiptId);
+    if (receipt.userId !== ownerId) throw new ForbiddenException();
+    const shareToken = randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await this.shares.create({ tokenHash: this.hashToken(shareToken), receiptId,
+      ownerId, scope: 'receipt:read', receipt, expiresAt });
+    return { shareToken, expiresAt };
   }
 
-  searchReceipts(userId: string, filters: SearchReceiptsDto): Promise<TransactionReceipt[]> {
-    const start = filters.startDate ? new Date(filters.startDate) : undefined;
-    const end = filters.endDate ? new Date(filters.endDate) : undefined;
-    if (start && end && start > end) throw new BadRequestException('startDate must not follow endDate');
-    return this.receipts.find({
-      userId,
-      ...(filters.type ? { type: filters.type } : {}),
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(start || end ? { timestamp: { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) } } : {}),
-    }).sort({ timestamp: -1 }).lean().exec();
+  private hashToken(token: string): string {
+    if (!/^[a-f0-9]{64}$/.test(token)) throw new NotFoundException('Share not found');
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  async getSharedReceipt(token: string) {
+    const grant = await this.shares.findOne({ tokenHash: this.hashToken(token),
+      scope: 'receipt:read', revokedAt: null, expiresAt: { $gt: new Date() } }).lean();
+    if (!grant) throw new NotFoundException('Share not found');
+    return grant.receipt;
+  }
+
+  async revokeShare(token: string, ownerId: string) {
+    const result = await this.shares.updateOne({ tokenHash: this.hashToken(token), ownerId },
+      { $set: { revokedAt: new Date() } });
+    if (!result.matchedCount) throw new NotFoundException('Share not found');
+    return { revoked: true };
+  }
+
+  searchReceipts(
+    userId: string,
+    filters: {
+      type?: string;
+      status?: string;
+      startDate?: Date;
+      endDate?: Date;
+    },
+  ): TransactionReceipt[] {
+    let receipts = this.getUserReceipts(userId);
+
+    if (filters.type) {
+      receipts = receipts.filter((r) => r.type === filters.type);
+    }
+    if (filters.status) {
+      receipts = receipts.filter((r) => r.status === filters.status);
+    }
+    if (filters.startDate) {
+      receipts = receipts.filter((r) => r.timestamp >= filters.startDate!);
+    }
+    if (filters.endDate) {
+      receipts = receipts.filter((r) => r.timestamp <= filters.endDate!);
+    }
+
+    return receipts;
   }
 }

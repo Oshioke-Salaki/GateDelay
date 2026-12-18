@@ -17,6 +17,7 @@ export interface NetworkHealth {
   isHealthy: boolean;
   latency: number;
   blockHeight: number;
+  chainId?: number;
   lastChecked: Date;
   error?: string;
 }

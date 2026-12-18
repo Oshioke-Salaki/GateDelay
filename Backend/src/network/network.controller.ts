@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
 import { NetworkService } from './network.service';
 
 @Controller('network')
@@ -6,8 +6,8 @@ export class NetworkController {
   constructor(private readonly networkService: NetworkService) {}
 
   @Get('current')
-  getCurrentNetwork() {
-    return this.networkService.getCurrentNetwork();
+  getCurrentNetwork(@Query('network') network = 'mainnet') {
+    return this.networkService.getNetworkConfig(network);
   }
 
   @Post('switch/:networkName')
