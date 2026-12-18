@@ -31,6 +31,7 @@ contract RandomSelection is Ownable {
     error NotCoordinator();
     error SnapshotMissing();
     error SnapshotSuperseded();
+    error SelectionCountExceedsPopulation();
 
     // -------------------- Types --------------------
     struct Population {
@@ -158,6 +159,7 @@ contract RandomSelection is Ownable {
     /// @dev Access: Caller must be the contract owner.
     /// @dev Reverts: `InvalidPopulation` if `!p.exists` is true. `ZeroPopulation` if `size == 0` is
     ///     true. `SelectionCountZero` if `selectionCount == 0` is true.
+    ///     `SelectionCountExceedsPopulation` if `!withReplacement && selectionCount > size` is true.
     function requestSelection(
         uint256 populationRoundId,
         uint256 selectionCount,
@@ -168,6 +170,7 @@ contract RandomSelection is Ownable {
         uint256 size = p.members.length;
         if (size == 0) revert ZeroPopulation();
         if (selectionCount == 0) revert SelectionCountZero();
+        if (!withReplacement && selectionCount > size) revert SelectionCountExceedsPopulation();
 
         requestId = nextRequestId++;
 
@@ -224,14 +227,30 @@ contract RandomSelection is Ownable {
 
         // Uniform selection over indices [0, size) of the request-time snapshot.
         // With replacement: independent draws.
-        // Without replacement: not implemented; we still do with-replacement
-        // to keep the function total and deterministic for this repo.
-
-        for (uint256 i = 0; i < count; i++) {
-            uint256 r = uint256(keccak256(abi.encode(randomSeed, req.populationRoundId, requestId, i)));
-            uint256 idx = r % size;
-            indices[i] = idx;
-            values[i] = snapshot[idx];
+        // Without replacement: partial Fisher-Yates shuffle for unique indices.
+        if (req.withReplacement) {
+            for (uint256 i = 0; i < count; i++) {
+                uint256 r = uint256(keccak256(abi.encode(randomSeed, req.populationRoundId, requestId, i)));
+                uint256 idx = r % size;
+                indices[i] = idx;
+                values[i] = snapshot[idx];
+            }
+        } else {
+            if (count > size) revert SelectionCountExceedsPopulation();
+            uint256[] memory pool = new uint256[](size);
+            for (uint256 j = 0; j < size; j++) {
+                pool[j] = j;
+            }
+            for (uint256 i = 0; i < count; i++) {
+                uint256 r = uint256(keccak256(abi.encode(randomSeed, req.populationRoundId, requestId, i)));
+                uint256 remaining = size - i;
+                uint256 swapIndex = i + (r % remaining);
+                uint256 chosen = pool[swapIndex];
+                pool[swapIndex] = pool[i];
+                pool[i] = chosen;
+                indices[i] = chosen;
+                values[i] = snapshot[chosen];
+            }
         }
 
         req.fulfilled = true;

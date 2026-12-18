@@ -57,41 +57,53 @@ contract JurySelection {
         require(size > 0, "Invalid size");
         require(candidates.length >= size, "Not enough candidates");
 
-        // copy candidates to memory to shuffle
-        address[] memory pool = candidates;
+        // Build the eligible population: non-zero, unique candidates.
+        address[] memory eligible = new address[](candidates.length);
+        uint256 eligibleCount = 0;
+        for (uint256 i = 0; i < candidates.length; i++) {
+            address cand = candidates[i];
+            require(cand != address(0), "Invalid candidate");
+            if (_isMember[juryId][cand]) continue;
+            // dedupe within the candidate list using a temporary marker
+            bool duplicate = false;
+            for (uint256 m = 0; m < eligibleCount; m++) {
+                if (eligible[m] == cand) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) continue;
+            eligible[eligibleCount] = cand;
+            eligibleCount++;
+        }
 
-        // basic Fisher-Yates shuffle using seed
-        for (uint256 i = pool.length - 1; i > 0; i--) {
+        require(
+            eligibleCount >= size,
+            "Not enough eligible candidates"
+        );
+
+        // Partial Fisher-Yates shuffle over the eligible population, selecting
+        // `size` unique members without replacement.
+        for (uint256 i = 0; i < size; i++) {
             uint256 rand = uint256(
                 keccak256(
                     abi.encodePacked(seed, block.timestamp, block.number, i)
                 )
             );
-            uint256 j = rand % (i + 1);
-            // swap
-            address tmp = pool[i];
-            pool[i] = pool[j];
-            pool[j] = tmp;
+            uint256 j = i + (rand % (eligibleCount - i));
+            address tmp = eligible[i];
+            eligible[i] = eligible[j];
+            eligible[j] = tmp;
         }
 
         delete _juries[juryId].members;
         address[] storage members = _juries[juryId].members;
 
-
-        // pick first `size` unique and valid addresses
-        uint256 count = 0;
-        for (uint256 k = 0; k < pool.length && count < size; k++) {
-            address cand = pool[k];
-            require(cand != address(0), "Invalid candidate");
-            // ensure uniqueness
-            bool already = _isMember[juryId][cand];
-            if (already) continue;
+        for (uint256 k = 0; k < size; k++) {
+            address cand = eligible[k];
             members.push(cand);
             _isMember[juryId][cand] = true;
-            count++;
         }
-
-        require(count == size, "Could not fill jury");
 
         _juries[juryId].size = size;
         _juries[juryId].status = JuryStatus.SELECTED;
