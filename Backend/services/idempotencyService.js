@@ -29,7 +29,7 @@
 
 'use strict';
 
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 
 const DEFAULT_TTL_SECONDS = 24 * 60 * 60;
 const MAX_KEY_LENGTH = 255;
@@ -38,6 +38,10 @@ const MAX_MEMORY_ENTRIES = 10_000;
 
 const STATE_PENDING = 'pending';
 const STATE_COMPLETED = 'completed';
+
+const NOTIFICATION_SCOPE = 'notification';
+const NOTIFICATION_KEY_PREFIX = 'notif';
+const NOTIFICATION_KEY_HASH_LENGTH = 40;
 
 /**
  * Only the holder of the reservation token may finalise or release it. Without
@@ -447,14 +451,78 @@ async function withIdempotency(scope, rawKey, fn, options = {}) {
   }
 }
 
+/**
+ * Build a stable, charset-safe delivery key for a notification.
+ *
+ * The key is derived from the domain event type, the domain entity id and the
+ * delivery channel, so repeated ingestion of the same event (or a retry of the
+ * same handoff) maps to the same key across processes and restarts. The
+ * components are hashed so arbitrary ids never violate the idempotency key
+ * charset or length limits.
+ *
+ * @param {string} eventType - e.g. 'deposit.created'
+ * @param {string|number} domainId - identifier of the domain entity
+ * @param {string} channel - delivery channel, e.g. 'email', 'push', 'in_app'
+ * @returns {string} deterministic key safe for `normalizeKey`
+ */
+function buildNotificationDeliveryKey(eventType, domainId, channel) {
+  const parts = [eventType, domainId, channel].map((part) => {
+    if (part === undefined || part === null) {
+      throw new IdempotencyError(
+        'Notification delivery key components must be provided.',
+        'INVALID_IDEMPOTENCY_KEY',
+        400,
+      );
+    }
+    return String(part).trim();
+  });
+
+  if (parts.some((part) => part === '')) {
+    throw new IdempotencyError(
+      'Notification delivery key components must be non-empty.',
+      'INVALID_IDEMPOTENCY_KEY',
+      400,
+    );
+  }
+
+  const digest = createHash('sha256')
+    .update(parts.join('\u0000'))
+    .digest('hex')
+    .slice(0, NOTIFICATION_KEY_HASH_LENGTH);
+
+  return `${NOTIFICATION_KEY_PREFIX}:${digest}`;
+}
+
+/**
+ * Run `fn` at most once per (eventType, domainId, channel) notification.
+ *
+ * Repeated event ingestion or retries replay the stored result instead of
+ * creating a duplicate notification.
+ *
+ * @returns {Promise<{replayed: boolean, response?: unknown, statusCode?: number}>}
+ */
+async function withNotificationIdempotency(
+  eventType,
+  domainId,
+  channel,
+  fn,
+  options = {},
+) {
+  const key = buildNotificationDeliveryKey(eventType, domainId, channel);
+  return withIdempotency(NOTIFICATION_SCOPE, key, fn, options);
+}
+
 module.exports = {
   DEFAULT_TTL_SECONDS,
   IdempotencyError,
   MAX_KEY_LENGTH,
+  NOTIFICATION_SCOPE,
   STATE_COMPLETED,
   STATE_PENDING,
+  buildNotificationDeliveryKey,
   createIdempotencyStore,
   normalizeKey,
   withIdempotency,
+  withNotificationIdempotency,
   store: defaultStore,
 };
