@@ -1,3 +1,4 @@
+import { ReceiptAccessGuard } from './receipt-access.guard';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { BlockchainModule } from '../blockchain/blockchain.module';
@@ -8,7 +9,8 @@ import { ReceiptSchema } from './receipt.entity';
 @Module({
   imports: [BlockchainModule, MongooseModule.forFeature([{ name: 'Receipt', schema: ReceiptSchema }])],
   controllers: [ReceiptController],
-  providers: [ReceiptService],
+  providers: [ReceiptService, ReceiptAccessGuard],
   exports: [ReceiptService],
 })
 export class ReceiptsModule {}
+

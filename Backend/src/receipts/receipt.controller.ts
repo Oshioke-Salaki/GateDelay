@@ -2,8 +2,12 @@ import { Controller, Post, Get, Body, Param, Query, UsePipes, ValidationPipe } f
 import { ReceiptService } from './receipt.service';
 import { ExportReceiptDto, GenerateReceiptDto, ReceiptIdDto, ReceiptUserDto, RefreshReceiptDto, SearchReceiptsDto } from './receipt.dto';
 
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { ReceiptAccessGuard } from './receipt-access.guard';
+
 @Controller('receipts')
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
+@UseGuards(JwtAuthGuard, ReceiptAccessGuard)
 export class ReceiptController {
   constructor(private readonly receiptService: ReceiptService) {}
 
@@ -52,3 +56,4 @@ export class ReceiptController {
     return this.receiptService.searchReceipts(params.userId, query);
   }
 }
+
