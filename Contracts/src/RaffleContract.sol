@@ -12,6 +12,17 @@ contract RaffleContract is Ownable {
     error PrizeAlreadyDistributed();
     error WinnerNotSelected();
     error RaffleNotEnded();
+    error CoordinatorNotSet();
+    error NotCoordinator();
+    error InvalidRequest();
+    error RequestAlreadyFulfilled();
+
+    struct RandomnessRequest {
+        bool exists;
+        bool fulfilled;
+        uint256 populationVersion;
+        address[] population;
+    }
 
     uint256 public entryPrice;
     uint256 public endTime;
@@ -20,15 +31,22 @@ contract RaffleContract is Ownable {
     bool public finalized;
     bool public prizeDistributed;
     address public winner;
+    address public coordinator;
+    uint256 public populationVersion;
+    uint256 public nextRequestId;
 
     mapping(address => uint256[]) private _entriesByUser;
     mapping(address => uint256) private _entryCountByUser;
     mapping(address => bool) private _participantSet;
     address[] private _participants;
+    mapping(uint256 => RandomnessRequest) private _requests;
 
     event EntriesPurchased(address indexed buyer, uint256 quantity, uint256 totalPaid);
     event WinnerSelected(address indexed winnerAddress, uint256 indexed seed);
     event PrizeDistributed(address indexed winnerAddress, uint256 amount);
+    event CoordinatorUpdated(address indexed coordinator);
+    event RandomnessRequested(uint256 indexed requestId, uint256 populationVersion, uint256 populationSize);
+    event RandomnessFulfilled(uint256 indexed requestId, uint256 randomSeed);
 
     constructor(uint256 _entryPrice, uint256 duration, uint256 _prizeAmount, address initialOwner) Ownable(initialOwner) {
         entryPrice = _entryPrice;
@@ -54,6 +72,7 @@ contract RaffleContract is Ownable {
         if (!_participantSet[msg.sender]) {
             _participantSet[msg.sender] = true;
             _participants.push(msg.sender);
+            populationVersion++;
         }
 
         entryIds = new uint256[](quantity);
@@ -67,23 +86,58 @@ contract RaffleContract is Ownable {
         emit EntriesPurchased(msg.sender, quantity, totalCost);
     }
 
-    /// @notice Executes selectWinner.
-    /// @param seed Numeric seed used by this operation.
-    /// @return selectedWinner selected winner produced by the operation.
+    /// @notice Sets the randomness coordinator address.
+    /// @param newCoordinator Address of the coordinator contract.
+    /// @dev Access: Caller must be the contract owner.
+    function setCoordinator(address newCoordinator) external onlyOwner {
+        coordinator = newCoordinator;
+        emit CoordinatorUpdated(newCoordinator);
+    }
+
+    /// @notice Requests randomness for winner selection, snapshotting the current population.
+    /// @return requestId Identifier of the pending randomness request.
     /// @dev Access: Caller must be the contract owner.
     /// @dev Reverts: `RaffleNotEnded` if `block.timestamp < endTime` is true. `WinnerNotSelected` if
-    ///     `totalEntries == 0` is true.
-    function selectWinner(uint256 seed) external onlyOwner returns (address selectedWinner) {
+    ///     `totalEntries == 0` is true. `CoordinatorNotSet` if `coordinator == address(0)` is true.
+    function requestRandomness() external onlyOwner returns (uint256 requestId) {
         if (block.timestamp < endTime) revert RaffleNotEnded();
         if (totalEntries == 0) revert WinnerNotSelected();
+        if (coordinator == address(0)) revert CoordinatorNotSet();
 
+        requestId = ++nextRequestId;
+        RandomnessRequest storage request = _requests[requestId];
+        request.exists = true;
+        request.fulfilled = false;
+        request.populationVersion = populationVersion;
+        request.population = _participants;
+
+        emit RandomnessRequested(requestId, populationVersion, request.population.length);
+        return requestId;
+    }
+
+    /// @notice Fulfills a pending randomness request and selects the winner from its snapshot.
+    /// @param requestId Identifier of the pending randomness request.
+    /// @param randomSeed Randomness supplied by the coordinator.
+    /// @return selectedWinner Winner selected from the snapshotted population.
+    /// @dev Access: Caller must be the configured coordinator.
+    /// @dev Reverts: `NotCoordinator` if `msg.sender != coordinator` is true. `InvalidRequest` if the
+    ///     request does not exist. `RequestAlreadyFulfilled` if the request was already fulfilled.
+    function fulfillRandomness(uint256 requestId, uint256 randomSeed) external returns (address selectedWinner) {
+        if (msg.sender != coordinator) revert NotCoordinator();
+        RandomnessRequest storage request = _requests[requestId];
+        if (!request.exists) revert InvalidRequest();
+        if (request.fulfilled) revert RequestAlreadyFulfilled();
+
+        request.fulfilled = true;
         finalized = true;
-        uint256 participantCount = _participants.length;
-        uint256 randomIndex = uint256(keccak256(abi.encodePacked(block.timestamp, seed, totalEntries))) % participantCount;
-        selectedWinner = _participants[randomIndex];
+
+        uint256 participantCount = request.population.length;
+        uint256 randomIndex = uint256(keccak256(abi.encodePacked(requestId, randomSeed, request.populationVersion))) % participantCount;
+        selectedWinner = request.population[randomIndex];
 
         winner = selectedWinner;
-        emit WinnerSelected(selectedWinner, seed);
+        emit RandomnessFulfilled(requestId, randomSeed);
+        emit WinnerSelected(selectedWinner, randomSeed);
         return selectedWinner;
     }
 

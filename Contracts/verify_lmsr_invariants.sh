@@ -11,6 +11,7 @@ cp "$CONTRACTS_DIR/src/ERC20Token.sol" "$CONTRACTS_DIR/src/LMSR.sol" \
 cp "$CONTRACTS_DIR/test/invariant/MarketMakerInvariant.t.sol" \
   "$WORKSPACE/test/invariant/"
 cp "$CONTRACTS_DIR/test/LMSR.t.sol" "$WORKSPACE/test/"
+cp "$CONTRACTS_DIR/test/LMSRPrecision.t.sol" "$WORKSPACE/test/"
 ln -s "$CONTRACTS_DIR/lib" "$WORKSPACE/lib"
 
 cat > "$WORKSPACE/foundry.toml" <<'TOML'
@@ -38,4 +39,5 @@ REMAP
 
 cd "$WORKSPACE"
 forge build --force
+forge test -vv --match-path "test/LMSRPrecision.t.sol"
 forge test -vv
