@@ -18,12 +18,15 @@ import {
   ForgotPasswordDto,
   ResetPasswordDto,
   SocialLoginDto,
+  LinkSocialAccountDto,
 } from './dto/auth.dto';
 import { DeviceInfoDto } from './dto/session.dto';
 import { User } from './entities/user.entity';
 import { Session } from './entities/session.entity';
 import { PasswordReset } from './entities/password-reset.entity';
 import { ResetOutboxEntry } from './entities/reset-outbox.entity';
+import { ProviderIdentity } from './entities/provider-identity.entity';
+import { UsedRefreshToken } from './entities/used-refresh-token.entity';
 import { normalizeEmail } from './email-normalization';
 import {
   GoogleIdTokenPayload,
@@ -41,6 +44,10 @@ export class AuthService {
   private passwordResets: Map<string, PasswordReset> = new Map(); // tokenHash -> PasswordReset
   private resetOutbox: Map<string, ResetOutboxEntry> = new Map(); // id -> ResetOutboxEntry
   private resetsByUserId: Map<string, Set<string>> = new Map(); // userId -> Set<resetId>
+  private providerIdentities: Map<string, ProviderIdentity> = new Map(); // provider:subject -> identity
+  private providerIdentitiesByUser: Map<string, Set<string>> = new Map();
+  private usedRefreshTokens: Map<string, UsedRefreshToken> = new Map(); // tokenId -> replay record
+  private refreshRotationLocks: Set<string> = new Set();
 
   constructor(
     private jwtService: JwtService,
@@ -48,6 +55,7 @@ export class AuthService {
   ) {
     this.startResetOutboxProcessor();
     this.startSessionCleanup();
+    this.startUsedRefreshTokenCleanup();
   }
 
   async register(dto: RegisterDto, deviceInfo?: DeviceInfoDto) {
@@ -81,24 +89,126 @@ export class AuthService {
   }
 
   async socialLogin(dto: SocialLoginDto, deviceInfo?: DeviceInfoDto) {
-    // Verify token with provider and extract profile
     const profile = await this.verifySocialToken(dto.provider, dto.accessToken);
     const email = normalizeEmail(profile.email);
-    let userId = this.usersByEmail.get(email);
-    if (!userId) {
-      userId = uuidv4();
-      const user: User = {
-        id: userId,
-        email,
-        name: profile.name,
-        provider: dto.provider,
-        providerId: profile.id,
-        createdAt: new Date(),
-      };
-      this.users.set(userId, user);
-      this.usersByEmail.set(email, userId);
+    const identityKey = this.providerIdentityKey(dto.provider, profile.id);
+    const existingIdentity = this.providerIdentities.get(identityKey);
+
+    if (existingIdentity && !existingIdentity.unlinkedAt) {
+      const linkedUser = this.users.get(existingIdentity.userId);
+      if (!linkedUser) {
+        throw new UnauthorizedException('Social account is unavailable');
+      }
+      return this.generateTokens(linkedUser, deviceInfo);
     }
-    return this.generateTokens(this.users.get(userId)!, deviceInfo);
+
+    const emailUserId = this.usersByEmail.get(email);
+    if (emailUserId) {
+      throw new ConflictException(
+        'An account with this email already exists. Authenticate and explicitly link the social account.',
+      );
+    }
+
+    const userId = uuidv4();
+    const user: User = {
+      id: userId,
+      email,
+      name: profile.name,
+      provider: dto.provider,
+      providerId: profile.id,
+      createdAt: new Date(),
+    };
+    this.users.set(userId, user);
+    this.usersByEmail.set(email, userId);
+    this.attachProviderIdentity(user, dto.provider, profile.id, email);
+    return this.generateTokens(user, deviceInfo);
+  }
+
+  async linkSocialAccount(dto: LinkSocialAccountDto, userId: string) {
+    const user = this.users.get(userId);
+    if (!user) {
+      throw new UnauthorizedException('Invalid account');
+    }
+    if (!user.password) {
+      throw new BadRequestException('Password authentication is required');
+    }
+    const passwordValid = await bcrypt.compare(dto.password, user.password);
+    if (!passwordValid) {
+      throw new UnauthorizedException('Invalid credentials');
+    }
+
+    const profile = await this.verifySocialToken(dto.provider, dto.accessToken);
+    const identityKey = this.providerIdentityKey(dto.provider, profile.id);
+    const existingIdentity = this.providerIdentities.get(identityKey);
+    if (
+      existingIdentity &&
+      !existingIdentity.unlinkedAt &&
+      existingIdentity.userId !== userId
+    ) {
+      throw new ConflictException('This social account is already linked');
+    }
+    if (
+      existingIdentity &&
+      existingIdentity.userId === userId &&
+      !existingIdentity.unlinkedAt
+    ) {
+      return { message: 'Social account already linked' };
+    }
+
+    this.attachProviderIdentity(
+      user,
+      dto.provider,
+      profile.id,
+      normalizeEmail(profile.email),
+    );
+    return { message: 'Social account linked successfully' };
+  }
+
+  async linkGoogleAccount(
+    userId: string,
+    accessToken: string,
+    password: string,
+  ) {
+    return this.linkSocialAccount(
+      { provider: 'google', accessToken, password },
+      userId,
+    );
+  }
+
+  async unlinkSocialAccount(userId: string, provider: 'google' | 'twitter') {
+    const user = this.users.get(userId);
+    if (!user) {
+      throw new UnauthorizedException('Invalid account');
+    }
+
+    const identityIds = this.providerIdentitiesByUser.get(userId);
+    const identityId = identityIds
+      ? [...identityIds].find(
+          (key) => this.providerIdentities.get(key)?.provider === provider,
+        )
+      : undefined;
+    if (!identityId) {
+      throw new BadRequestException('Social account is not linked');
+    }
+    const identity = this.providerIdentities.get(identityId);
+    if (!identity || identity.unlinkedAt) {
+      throw new BadRequestException('Social account is not linked');
+    }
+
+    if (!user.password && !this.hasOtherUsableIdentity(userId, identityId)) {
+      throw new BadRequestException(
+        'Account must retain at least one authentication method',
+      );
+    }
+
+    identity.unlinkedAt = new Date();
+    identity.updatedAt = identity.unlinkedAt;
+    identityIds?.delete(identityId);
+    if (provider === user.provider) {
+      user.provider = user.password ? 'local' : undefined;
+      user.providerId = undefined;
+    }
+    return { message: 'Social account unlinked successfully' };
   }
 
   async forgotPassword(dto: ForgotPasswordDto) {
@@ -123,6 +233,7 @@ export class AuthService {
       id: resetId,
       userId,
       tokenHash,
+      encryptedToken: this.encryptResetToken(rawToken),
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + 3600_000), // 1 hour
       consumed: false,
@@ -140,6 +251,7 @@ export class AuthService {
       id: resetId,
       email: user.email,
       tokenHash,
+      resetRequestId: resetId,
       createdAt: new Date(),
       attempts: 0,
       status: 'pending',
@@ -174,18 +286,42 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired reset token');
     }
 
-    // Mark as consumed atomically
+    const hashedPassword = await bcrypt.hash(dto.password, 10);
+    if (passwordReset.consumed) {
+      throw new BadRequestException('Reset token already used');
+    }
+
+    // Hash and conditional consumption are sequenced before any irreversible mutation.
     passwordReset.consumed = true;
     passwordReset.consumedAt = new Date();
 
-    // Reset password
-    user.password = await bcrypt.hash(dto.password, 10);
+    user.password = hashedPassword;
     user.resetToken = undefined;
     user.resetTokenExpiry = undefined;
-    // BE-005: Invalidate all existing refresh sessions on password reset
-    user.refreshTokenHash = undefined;
-    user.refreshTokenId = undefined;
-    user.usedRefreshTokenIds = new Set();
+
+    for (const reset of this.passwordResets.values()) {
+      if (
+        reset.userId === user.id &&
+        !reset.consumed &&
+        reset.id !== passwordReset.id
+      ) {
+        reset.consumed = true;
+        reset.consumedAt = new Date();
+      }
+    }
+
+    for (const outbox of this.resetOutbox.values()) {
+      if (
+        outbox.resetRequestId === passwordReset.id ||
+        this.passwordResets.get(outbox.tokenHash)?.userId === user.id
+      ) {
+        if (outbox.status !== 'completed') {
+          outbox.status = 'expired';
+          outbox.processingUntil = undefined;
+          outbox.completedAt = new Date();
+        }
+      }
+    }
 
     await this.logoutAll(user.id);
 
@@ -205,10 +341,16 @@ export class AuthService {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
-      if (user.usedRefreshTokenIds?.has(payload.jti)) {
+      const replayRecord = this.usedRefreshTokens.get(payload.jti);
+      if (replayRecord || user.usedRefreshTokenIds?.has(payload.jti)) {
         await this.logoutAll(user.id);
         throw new UnauthorizedException('Token reuse detected');
       }
+
+      if (this.refreshRotationLocks.has(payload.jti)) {
+        throw new UnauthorizedException('Token rotation already in progress');
+      }
+      this.refreshRotationLocks.add(payload.jti);
 
       const tokenHash = this.hashRefreshToken(refreshToken);
       // Each device has its own active refresh-token verifier.
@@ -223,16 +365,41 @@ export class AuthService {
       // Check if session expired
       if (session.expiresAt < new Date()) {
         this.sessions.delete(session.id);
+        this.refreshRotationLocks.delete(payload.jti);
         throw new UnauthorizedException('Session expired');
       }
 
-      // Mark this token as consumed
       if (!user.usedRefreshTokenIds) {
         user.usedRefreshTokenIds = new Set();
       }
       user.usedRefreshTokenIds.add(payload.jti);
 
-      return this.generateTokens(user, deviceInfo, session.id);
+      const refreshExpiresAt =
+        typeof payload.exp === 'number'
+          ? new Date(payload.exp * 1000)
+          : session.expiresAt;
+      const graceMs = this.parseExpiry(
+        this.configService.get<string>('REFRESH_REPLAY_GRACE', '5m'),
+      );
+      const now = new Date();
+      const replayExpiresAt = new Date(refreshExpiresAt.getTime() + graceMs);
+      this.usedRefreshTokens.set(payload.jti, {
+        id: payload.jti,
+        userId: user.id,
+        tokenId: payload.jti,
+        consumedAt: now,
+        refreshTokenExpiresAt: refreshExpiresAt,
+        replayGraceExpiresAt: replayExpiresAt,
+      });
+
+      try {
+        const result = this.generateTokens(user, deviceInfo, session.id);
+        this.refreshRotationLocks.delete(payload.jti);
+        return result;
+      } catch (error) {
+        this.refreshRotationLocks.delete(payload.jti);
+        throw error;
+      }
     } catch (error) {
       if (error instanceof UnauthorizedException) {
         throw error;
@@ -373,6 +540,46 @@ export class AuthService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
+  private resetDeliveryKey(): Buffer {
+    const secret =
+      this.configService.get<string>('PASSWORD_RESET_DELIVERY_SECRET') ||
+      this.configService.get<string>('JWT_REFRESH_SECRET') ||
+      'development-only-reset-delivery-key';
+    return crypto.createHash('sha256').update(secret).digest();
+  }
+
+  private encryptResetToken(token: string): string {
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv(
+      'aes-256-gcm',
+      this.resetDeliveryKey(),
+      iv,
+    );
+    const ciphertext = Buffer.concat([
+      cipher.update(token, 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    return Buffer.concat([iv, tag, ciphertext]).toString('base64');
+  }
+
+  private decryptResetToken(payload: string): string {
+    const encoded = Buffer.from(payload, 'base64');
+    const iv = encoded.subarray(0, 12);
+    const tag = encoded.subarray(12, 28);
+    const ciphertext = encoded.subarray(28);
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      this.resetDeliveryKey(),
+      iv,
+    );
+    decipher.setAuthTag(tag);
+    return Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]).toString('utf8');
+  }
+
   private startSessionCleanup(): void {
     setInterval(
       () => {
@@ -387,60 +594,172 @@ export class AuthService {
     ); // Run every hour
   }
 
+  cleanupUsedRefreshTokenHistory(now = new Date()): number {
+    let removed = 0;
+    for (const [tokenId, record] of this.usedRefreshTokens.entries()) {
+      if (record.replayGraceExpiresAt <= now) {
+        this.usedRefreshTokens.delete(tokenId);
+        const user = this.users.get(record.userId);
+        user?.usedRefreshTokenIds?.delete(tokenId);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  private startUsedRefreshTokenCleanup(): void {
+    setInterval(
+      () => {
+        this.cleanupUsedRefreshTokenHistory();
+      },
+      60 * 60 * 1000,
+    );
+  }
+
   private startResetOutboxProcessor(): void {
     setInterval(() => {
-      this.processResetOutbox();
+      void this.processResetOutbox();
     }, 10_000); // Process every 10 seconds
   }
 
   private async processResetOutbox(): Promise<void> {
-    const pending = Array.from(this.resetOutbox.values()).filter(
-      (entry) => entry.status === 'pending' && entry.attempts < 3,
-    );
+    const now = new Date();
+    for (const entry of this.resetOutbox.values()) {
+      if (
+        entry.status === 'processing' &&
+        entry.processingUntil &&
+        entry.processingUntil <= now
+      ) {
+        entry.status = 'pending';
+        entry.processingUntil = undefined;
+        entry.error = undefined;
+      }
+      if (
+        entry.status !== 'pending' ||
+        entry.attempts >= 3 ||
+        (entry.nextAttemptAt && entry.nextAttemptAt > now)
+      ) {
+        continue;
+      }
 
-    for (const entry of pending) {
+      entry.status = 'processing';
+      entry.processingUntil = new Date(Date.now() + 30_000);
+
       try {
         const passwordReset = this.passwordResets.get(entry.tokenHash);
         if (!passwordReset) {
-          entry.status = 'failed';
+          entry.status = 'dead_letter';
           entry.error = 'Password reset record not found';
           continue;
         }
 
-        // Check if expired
         if (passwordReset.expiresAt < new Date()) {
           entry.status = 'expired';
           continue;
         }
+        if (passwordReset.consumed) {
+          entry.status = 'completed';
+          entry.completedAt = new Date();
+          continue;
+        }
+        if (!passwordReset.encryptedToken) {
+          entry.status = 'dead_letter';
+          entry.error = 'Secure reset delivery data unavailable';
+          continue;
+        }
 
-        // Reconstruct the token (in real implementation, store encrypted)
-        // For now, we'll need to pass raw token during creation
-        // This is a limitation of the demo - in production, use encrypted storage
-
-        entry.attempts++;
+        const rawToken = this.decryptResetToken(passwordReset.encryptedToken);
         entry.lastAttemptAt = new Date();
-
-        // Note: In production, store encrypted token in outbox or use a token ID
-        // For this demo, we'll skip actual email sending in background processor
-        // and rely on synchronous sending with retry logic
-
-        entry.status = 'sent';
+        await this.sendResetEmail(entry.email, rawToken);
+        entry.attempts++;
+        entry.status = 'completed';
         entry.sentAt = new Date();
-
-        this.logger.log(`Reset email processed for ${entry.email}`);
+        entry.completedAt = new Date();
+        entry.processingUntil = undefined;
+        entry.error = undefined;
+        passwordReset.encryptedToken = undefined;
+        this.logger.log('Password reset delivery completed');
       } catch (error) {
         entry.attempts++;
         entry.lastAttemptAt = new Date();
-        entry.error = error instanceof Error ? error.message : 'Unknown error';
-
+        entry.processingUntil = undefined;
+        entry.error = 'Password reset delivery failed';
         if (entry.attempts >= 3) {
-          entry.status = 'failed';
-          this.logger.error(
-            `Failed to send reset email to ${entry.email} after 3 attempts`,
+          entry.status = 'dead_letter';
+          this.logger.error('Password reset delivery reached retry limit');
+        } else {
+          entry.status = 'pending';
+          entry.nextAttemptAt = new Date(
+            Date.now() + 1000 * Math.pow(2, entry.attempts - 1),
           );
         }
       }
     }
+  }
+
+  cleanupResetOutbox(
+    now = new Date(),
+    retentionMs = 30 * 24 * 60 * 60 * 1000,
+  ): number {
+    let removed = 0;
+    for (const [id, entry] of this.resetOutbox.entries()) {
+      if (
+        ['completed', 'dead_letter', 'expired'].includes(entry.status) &&
+        entry.createdAt.getTime() + retentionMs <= now.getTime()
+      ) {
+        this.resetOutbox.delete(id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  private providerIdentityKey(
+    provider: 'google' | 'twitter',
+    providerSubject: string,
+  ): string {
+    return `${provider}:${providerSubject}`;
+  }
+
+  private attachProviderIdentity(
+    user: User,
+    provider: 'google' | 'twitter',
+    providerSubject: string,
+    email: string,
+  ): ProviderIdentity {
+    const key = this.providerIdentityKey(provider, providerSubject);
+    const now = new Date();
+    const identity: ProviderIdentity = {
+      id: uuidv4(),
+      userId: user.id,
+      provider,
+      providerSubject,
+      email,
+      createdAt: now,
+      updatedAt: now,
+      linkedAt: now,
+    };
+    this.providerIdentities.set(key, identity);
+    if (!this.providerIdentitiesByUser.has(user.id)) {
+      this.providerIdentitiesByUser.set(user.id, new Set());
+    }
+    this.providerIdentitiesByUser.get(user.id)!.add(key);
+    user.provider = provider;
+    user.providerId = providerSubject;
+    return identity;
+  }
+
+  private hasOtherUsableIdentity(
+    userId: string,
+    excludedIdentityKey: string,
+  ): boolean {
+    const keys = this.providerIdentitiesByUser.get(userId);
+    if (!keys) return false;
+    return [...keys].some((key) => {
+      if (key === excludedIdentityKey) return false;
+      const identity = this.providerIdentities.get(key);
+      return identity && !identity.unlinkedAt;
+    });
   }
 
   private async verifySocialToken(

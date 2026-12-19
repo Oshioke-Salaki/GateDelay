@@ -18,6 +18,7 @@ import {
   ResetPasswordDto,
   RefreshTokenDto,
   SocialLoginDto,
+  LinkSocialAccountDto,
 } from './dto/auth.dto';
 import { LogoutSessionDto } from './dto/session.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -87,6 +88,26 @@ export class AuthController {
       dto.refreshToken,
       this.extractDeviceInfo(headers, ip),
     );
+  }
+
+  @Post('social/link')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  linkSocialAccount(
+    @Request() req: { user: { id: string } },
+    @Body() dto: LinkSocialAccountDto,
+  ) {
+    return this.authService.linkSocialAccount(dto, req.user.id);
+  }
+
+  @Post('social/unlink')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  unlinkSocialAccount(
+    @Request() req: { user: { id: string } },
+    @Body() dto: { provider: 'google' | 'twitter' },
+  ) {
+    return this.authService.unlinkSocialAccount(req.user.id, dto.provider);
   }
 
   @Post('logout')

@@ -24,7 +24,7 @@ export interface User {
   providerId?: string;
   refreshTokenHash?: string; // Stores hashed refresh token verifier
   refreshTokenId?: string; // Current active refresh token ID (jti)
-  usedRefreshTokenIds?: Set<string>; // Track consumed token IDs for reuse detection
+  usedRefreshTokenIds?: Set<string>; // Backward-compatible in-memory view
   resetToken?: string;
   resetTokenExpiry?: Date;
   createdAt: Date;
