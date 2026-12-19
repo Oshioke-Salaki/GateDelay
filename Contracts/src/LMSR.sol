@@ -6,6 +6,8 @@ pragma solidity ^0.8.20;
 ///         of ln/exp with 18-decimal precision (WAD arithmetic).
 library LMSR {
     uint256 internal constant WAD = 1e18;
+    /// @dev 5e-5 in WAD units, above the bounded potential-function error.
+    uint256 internal constant SUBSIDY_NUMERICAL_ERROR_MARGIN = 5e13;
 
     // ── Public price queries ──────────────────────────────────────────────────
 
@@ -22,6 +24,60 @@ library LMSR {
         uint256 b
     ) internal pure returns (int256) {
         return int256(costFunction(qNew, b)) - int256(costFunction(qOld, b));
+    }
+
+    /// @notice Quote a buy or sell against the current outcome quantities.
+    /// @return amountWad Buy cost or sell proceeds before collateral conversion.
+    /// @return newOutcomeQty Quantity of the traded outcome after the trade.
+    /// @return newMaxQty Maximum outcome quantity after the trade.
+    /// @dev Uses the same floored potential calculations for both trade
+    ///      directions; callers must round collateral up for buys and down for
+    ///      sells.
+    function quote(
+        uint256[] storage quantities,
+        uint256 b,
+        uint256 outcome,
+        uint256 shares,
+        bool isBuy
+    ) internal view returns (uint256 amountWad, uint256 newOutcomeQty, uint256 newMaxQty) {
+        require(outcome < quantities.length, "LMSR: invalid outcome");
+
+        uint256 sumExpOld;
+        uint256 expOutcomeOld;
+        for (uint256 i; i < quantities.length;) {
+            uint256 quantity = quantities[i];
+            uint256 expQuantity = quantity == 0 ? WAD : expWad((quantity * WAD) / b);
+            sumExpOld += expQuantity;
+
+            uint256 postQuantity = quantity;
+            if (i == outcome) {
+                expOutcomeOld = expQuantity;
+                if (isBuy) {
+                    newOutcomeQty = quantity + shares;
+                } else {
+                    require(shares <= quantity, "LMSR: insufficient shares");
+                    newOutcomeQty = quantity - shares;
+                }
+                postQuantity = newOutcomeQty;
+            }
+            if (!isBuy && postQuantity > newMaxQty) newMaxQty = postQuantity;
+            unchecked {
+                ++i;
+            }
+        }
+
+        uint256 expOutcomeNew = newOutcomeQty == 0 ? WAD : expWad((newOutcomeQty * WAD) / b);
+        uint256 sumExpNew = sumExpOld - expOutcomeOld + expOutcomeNew;
+        uint256 costOld = wadMul(b, lnWad(sumExpOld));
+        uint256 costNew = wadMul(b, lnWad(sumExpNew));
+
+        if (isBuy) {
+            require(costNew > costOld, "MM: non-positive cost");
+            amountWad = costNew - costOld;
+        } else {
+            require(costOld > costNew, "MM: non-negative proceeds");
+            amountWad = costOld - costNew;
+        }
     }
 
     /// @notice Spot price of outcome `i` given quantities `q` and liquidity `b`.
@@ -47,15 +103,22 @@ library LMSR {
     /// @notice Minimum initial collateral subsidy required to guarantee solvency
     ///         for a market with `numOutcomes` outcomes and liquidity parameter `b`.
     /// @dev Theoretical maximum LMSR market-maker loss is `b * ln(numOutcomes)`.
-    ///      Adds a 1 bps (0.01% of `b`) + 1 wei fixed-point cushion so truncation in
-    ///      `expWad`/`lnWad` across the valid `[0, 135*b]` domain cannot leave a
-    ///      market under-reserved when only one outcome is purchased.
+    ///      The bound assumes the MarketMaker limits outcomes to 64 and each
+    ///      `q_i / b` remains inside `expWad`'s supported domain.
+    ///      The range-reduced exp Taylor remainder is bounded by
+    ///      `0.7**7 / 7! < 1.7e-5` relative error. For ln, `t < 1/3` makes
+    ///      the omitted atanh tail from `t**9` onward less than `1.3e-5`.
+    ///      The transcendental underestimation is below `3.2e-5 * b`; the
+    ///      final WAD multiplication can lose less than one wei. A `5e-5 * b`
+    ///      margin plus one WAD wei covers both. Trade costs telescope through
+    ///      the same deterministic potential, so the endpoint bound covers
+    ///      arbitrary trade paths.
     function initialSubsidy(uint256 numOutcomes, uint256 b) internal pure returns (uint256) {
         require(numOutcomes >= 2, "LMSR: need >= 2 outcomes");
         require(b > 0, "LMSR: b must be > 0");
         // Round the subsidy up so the market is never under-reserved.
         uint256 base = wadMulUp(b, lnWad(numOutcomes * WAD));
-        uint256 cushion = ((b + 9_999) / 10_000) + 1;
+        uint256 cushion = wadMulUp(b, SUBSIDY_NUMERICAL_ERROR_MARGIN) + 1;
         return base + cushion;
     }
 
@@ -166,9 +229,9 @@ library LMSR {
     ///      exp(x) = 2^(x / ln2). Reverts for x > 135 * WAD (overflow guard).
     ///
     ///      Supported domain: x in [0, 135e18].
-    ///      Accuracy bound (enforced by the reference harness against a
-    ///      high-precision exp): relative error <= 1e-9 (i.e. |approx - ref|
-    ///      <= ref * 1e-9) across the whole domain.
+    ///      Relative underestimation is bounded by 1.8e-5 across the domain:
+    ///      the degree-six Taylor tail is < 1.7e-5 and fixed-point/range-reduction
+    ///      errors fit within the remaining margin.
     function expWad(uint256 x) internal pure returns (uint256 result) {
         if (x == 0) return WAD;
         require(x <= 135 * WAD, "LMSR: exp overflow");
@@ -205,10 +268,9 @@ library LMSR {
     ///      where m is normalised to [1, 2).
     ///
     ///      Supported domain: x in [1e18, 2^255] (any WAD value >= 1).
-    ///      Accuracy bound (enforced by the reference harness against a
-    ///      high-precision ln): absolute error <= 1e-9 * max(1, ln(x)), i.e.
-    ///      |approx - ref| <= 1e9 wei for ln(x) in [0, 1] and relative error
-    ///      <= 1e-9 for larger arguments.
+    ///      Absolute underestimation is bounded by 1.3e-5 natural-log units:
+    ///      for t < 1/3, the omitted atanh tail is at most 1/78732, with
+    ///      fixed-point and ln(2) rounding well below the remaining margin.
     function lnWad(uint256 x) internal pure returns (uint256 result) {
         require(x >= WAD, "LMSR: ln of value < 1");
         unchecked {
@@ -224,9 +286,8 @@ library LMSR {
             uint256 m = x >> e;
             if (m == WAD) return e * ln2;
 
-            // ln(m) for m in [1,2) via Padé approximant:
-            // ln(m) ≈ 2*(m-1)/(m+1) * (1 + ((m-1)/(m+1))^2 / 3 + ...)
-            // Use 4-term series for ~1e-9 accuracy
+            // ln(m) for m in [1,2) via the atanh series.
+            // Four terms leave an atanh tail bounded by 1/78,732.
             uint256 num = m - WAD;          // m - 1  (WAD-scaled)
             uint256 den = m + WAD;          // m + 1  (WAD-scaled)
             uint256 t   = mulDivDown(num, WAD, den); // t = (m-1)/(m+1)

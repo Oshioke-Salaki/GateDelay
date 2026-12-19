@@ -130,6 +130,12 @@ redeem for one whole collateral token) and every collateral amount (subsidies,
 own base units, converted via `collateralScale = 10**(18 - decimals)`. Collateral
 with more than 18 decimals is rejected. Rounding always favours the market: buy
 costs and subsidies round up, sell proceeds and redemptions round down.
+The LMSR initial subsidy is `b * ln(outcomes)` plus a `5e-5 * b` numerical
+margin and one WAD wei. The margin exceeds the combined bounded underestimation
+of `expWad` (1.8e-5 relative) and `lnWad` (1.3e-5 absolute); trade costs use
+the same deterministic potential, so their errors telescope instead of
+accumulating per trade. Markets support at most 64 outcomes, and quantities
+must remain within `expWad`'s 135-WAD input domain.
 Market creation is disabled until the MarketMaker owner calls
 `confirmCollateralEligibility()`. ERC-20 has no standard way to identify rebasing
 tokens, so this is an explicit attestation: only confirm collateral whose balances
