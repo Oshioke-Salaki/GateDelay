@@ -23,6 +23,7 @@ contract MarketMakerTest is Test {
     function setUp() public {
         token = new ERC20Token(0);
         mm = new MarketMaker(address(token));
+        mm.confirmCollateralEligibility();
 
         mm.setApprovedResolver(resolver, true);
         mm.setEvidenceApprover(evidenceApprover, true);
