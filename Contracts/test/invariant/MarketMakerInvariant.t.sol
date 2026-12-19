@@ -213,6 +213,7 @@ contract MarketMakerInvariantTest is StdInvariant, Test {
     function setUp() public {
         token = new ERC20Token(0);
         marketMaker = new MarketMaker(address(token));
+        marketMaker.confirmCollateralEligibility();
         marketMaker.setApprovedResolver(RESOLVER, true);
         marketMaker.setEvidenceApprover(EVIDENCE_APPROVER, true);
 

@@ -23,6 +23,7 @@ contract MarketMakerTest is Test {
     function setUp() public {
         token = new ERC20Token(0);
         mm = new MarketMaker(address(token));
+        mm.confirmCollateralEligibility();
 
         mm.setApprovedResolver(resolver, true);
         mm.setEvidenceApprover(evidenceApprover, true);
@@ -133,13 +134,14 @@ contract MarketMakerTest is Test {
         token.approve(address(mm), cost);
         mm.buy(marketId, 0, shares);
 
+        uint256 proceeds = mm.getProceedsToSell(marketId, 0, shares);
         uint256 balBefore = token.balanceOf(alice);
         mm.sell(marketId, 0, shares);
         vm.stopPrank();
 
         assertEq(mm.positions(alice, marketId, 0), 0);
-        assertGt(token.balanceOf(alice), balBefore);
-        assertEq(mm.getMarketReserve(marketId), initialSubsidy);
+        assertEq(token.balanceOf(alice), balBefore + proceeds);
+        assertEq(mm.getMarketReserve(marketId), initialSubsidy + cost - proceeds);
         assertEq(mm.getMarketLiability(marketId), 0);
     }
 

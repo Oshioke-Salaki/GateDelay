@@ -194,8 +194,12 @@ contract MarketMaker {
     /// @notice Address allowed to halt (not resume) trading alongside the owner.
     address public pauseGuardian;
 
+    /// @notice Whether the owner attested that this contract's collateral does not rebase.
+    bool public collateralEligibilityConfirmed;
+
     // ── Events ────────────────────────────────────────────────────────────────
 
+    event CollateralEligibilityConfirmed(address indexed collateralToken, address indexed confirmer);
     event MarketCreated(uint256 indexed marketId, address indexed creator, uint256 numOutcomes, uint256 b);
     event MarketConfigured(
         uint256 indexed marketId,
@@ -270,6 +274,7 @@ contract MarketMaker {
     error Reentrancy();
     error ReserveOverflow();
     error UnsupportedCollateralDecimals(uint8 decimals);
+    error CollateralEligibilityUnconfirmed();
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -348,6 +353,14 @@ contract MarketMaker {
         emit MarketFactoryUpdated(_marketFactory);
     }
 
+    /// @notice Attest that the immutable collateral token does not rebase.
+    /// @dev ERC-20 has no standard rebasing capability query. The owner must only
+    ///      confirm collateral whose balances remain stable outside transfers.
+    function confirmCollateralEligibility() external onlyOwner {
+        collateralEligibilityConfirmed = true;
+        emit CollateralEligibilityConfirmed(address(collateral), msg.sender);
+    }
+
     /// @notice Reassign the designated resolver for an unresolved market.
     function setMarketResolver(uint256 marketId, address newResolver) external onlyOwner {
         if (marketId >= marketCount) revert InvalidMarket();
@@ -414,6 +427,7 @@ contract MarketMaker {
     /// @notice Minimum initial subsidy, in collateral base units, for LMSR solvency
     ///         of a market with `numOutcomes` outcomes and WAD liquidity `b`.
     function requiredInitialSubsidy(uint256 numOutcomes, uint256 b) public view returns (uint256) {
+        if (numOutcomes > MAX_OUTCOMES) revert TooManyOutcomes(numOutcomes, MAX_OUTCOMES);
         return _toCollateralUp(LMSR.initialSubsidy(numOutcomes, b));
     }
 
@@ -685,62 +699,21 @@ contract MarketMaker {
     function getCostToBuy(uint256 marketId, uint256 outcome, uint256 shares) external view returns (uint256) {
         if (marketId >= marketCount) revert InvalidMarket();
         Market storage m = markets[marketId];
-        uint256[] storage qs = m.quantities;
-        uint256 len = qs.length;
-        if (outcome >= len) revert InvalidOutcome();
+        if (outcome >= m.quantities.length) revert InvalidOutcome();
         if (shares == 0) return 0;
-        uint256 b = m.b;
-        uint256 sumExpOld;
-        uint256 expOutcomeOld;
-        uint256 qOutcomeOld;
-        for (uint256 i; i < len;) {
-            uint256 qi = qs[i];
-            uint256 ei = qi == 0 ? LMSR.WAD : LMSR.expWad((qi * LMSR.WAD) / b);
-            sumExpOld += ei;
-            if (i == outcome) {
-                expOutcomeOld = ei;
-                qOutcomeOld = qi;
-            }
-            unchecked {
-                ++i;
-            }
-        }
-        uint256 expOutcomeNew = LMSR.expWad(((qOutcomeOld + shares) * LMSR.WAD) / b);
-        uint256 cOld = LMSR.wadMul(b, LMSR.lnWad(sumExpOld));
-        uint256 cNew = LMSR.wadMul(b, LMSR.lnWad(sumExpOld - expOutcomeOld + expOutcomeNew));
-        return cNew > cOld ? _toCollateralUp(cNew - cOld) : 0;
+        (uint256 costAmt,,) = _quoteTrade(m, outcome, shares, true);
+        return costAmt;
     }
 
     /// @notice Collateral proceeds returned for selling `shares` of `outcome` in market `marketId`.
     function getProceedsToSell(uint256 marketId, uint256 outcome, uint256 shares) external view returns (uint256) {
         if (marketId >= marketCount) revert InvalidMarket();
         Market storage m = markets[marketId];
-        uint256[] storage qs = m.quantities;
-        uint256 len = qs.length;
-        if (outcome >= len) revert InvalidOutcome();
-        if (shares > qs[outcome]) revert InsufficientShares();
+        if (outcome >= m.quantities.length) revert InvalidOutcome();
+        if (shares > m.quantities[outcome]) revert InsufficientShares();
         if (shares == 0) return 0;
-        uint256 b = m.b;
-        uint256 sumExpOld;
-        uint256 expOutcomeOld;
-        uint256 qOutcomeOld;
-        for (uint256 i; i < len;) {
-            uint256 qi = qs[i];
-            uint256 ei = qi == 0 ? LMSR.WAD : LMSR.expWad((qi * LMSR.WAD) / b);
-            sumExpOld += ei;
-            if (i == outcome) {
-                expOutcomeOld = ei;
-                qOutcomeOld = qi;
-            }
-            unchecked {
-                ++i;
-            }
-        }
-        uint256 qOutcomeNew = qOutcomeOld - shares;
-        uint256 expOutcomeNew = qOutcomeNew == 0 ? LMSR.WAD : LMSR.expWad((qOutcomeNew * LMSR.WAD) / b);
-        uint256 cOld = LMSR.wadMul(b, LMSR.lnWad(sumExpOld));
-        uint256 cNew = LMSR.wadMul(b, LMSR.lnWad(sumExpOld - expOutcomeOld + expOutcomeNew));
-        return cOld > cNew ? _toCollateralDown(cOld - cNew) : 0;
+        (uint256 proceeds,,) = _quoteTrade(m, outcome, shares, false);
+        return proceeds;
     }
 
     /// @notice Return the current outcome quantities array for `marketId`.
@@ -836,6 +809,7 @@ contract MarketMaker {
         internal
         returns (uint256 marketId)
     {
+        if (!collateralEligibilityConfirmed) revert CollateralEligibilityUnconfirmed();
         require(params.numOutcomes >= 2, "MM: need >= 2 outcomes");
         if (params.numOutcomes > MAX_OUTCOMES) revert TooManyOutcomes(params.numOutcomes, MAX_OUTCOMES);
         require(params.b > 0, "MM: b must be > 0");
@@ -908,7 +882,7 @@ contract MarketMaker {
         if (currentReserve < acc.minReserve) revert InsufficientLiquidity();
 
         uint256 newOutcomeQty;
-        (costAmt, newOutcomeQty) = _quoteBuyCostAndNewQty(m, outcome, shares);
+        (costAmt, newOutcomeQty,) = _quoteTrade(m, outcome, shares, true);
         if (costAmt > maxCost) revert SlippageExceeded();
 
         {
@@ -947,7 +921,7 @@ contract MarketMaker {
         if (block.timestamp >= acc.resolutionTime) revert TradingClosed();
 
         uint256 newMaxLiability;
-        (proceeds, newMaxLiability) = _quoteSellProceedsAndMaxQty(m, outcome, shares);
+        (proceeds,, newMaxLiability) = _quoteTrade(m, outcome, shares, false);
         if (proceeds < minProceeds) revert SlippageExceeded();
         uint256 currentReserve = acc.collateralReserve;
         if (proceeds > currentReserve) revert InsufficientMarketReserve();
@@ -966,68 +940,14 @@ contract MarketMaker {
         emit SharesSold(marketId, trader, outcome, shares, proceeds);
     }
 
-    function _quoteBuyCostAndNewQty(Market storage m, uint256 outcome, uint256 shares)
+    function _quoteTrade(Market storage m, uint256 outcome, uint256 shares, bool isBuy)
         internal
         view
-        returns (uint256 costAmt, uint256 newOutcomeQty)
+        returns (uint256 amount, uint256 newOutcomeQty, uint256 newMaxQty)
     {
-        uint256[] storage qs = m.quantities;
-        uint256 len = qs.length;
-        uint256 b = m.b;
-        uint256 sumExpOld;
-        uint256 expOutcomeOld;
-        uint256 qOutcomeOld;
-        for (uint256 i; i < len;) {
-            uint256 qi = qs[i];
-            uint256 ei = qi == 0 ? LMSR.WAD : LMSR.expWad((qi * LMSR.WAD) / b);
-            sumExpOld += ei;
-            if (i == outcome) {
-                expOutcomeOld = ei;
-                qOutcomeOld = qi;
-            }
-            unchecked {
-                ++i;
-            }
-        }
-        newOutcomeQty = qOutcomeOld + shares;
-        uint256 expOutcomeNew = LMSR.expWad((newOutcomeQty * LMSR.WAD) / b);
-        uint256 cOld = LMSR.wadMul(b, LMSR.lnWad(sumExpOld));
-        uint256 cNew = LMSR.wadMul(b, LMSR.lnWad(sumExpOld - expOutcomeOld + expOutcomeNew));
-        require(cNew > cOld, "MM: non-positive cost");
-        costAmt = _toCollateralUp(cNew - cOld);
-    }
-
-    function _quoteSellProceedsAndMaxQty(Market storage m, uint256 outcome, uint256 shares)
-        internal
-        view
-        returns (uint256 proceeds, uint256 maxQty)
-    {
-        uint256[] storage qs = m.quantities;
-        uint256 len = qs.length;
-        uint256 b = m.b;
-        uint256 sumExpOld;
-        uint256 expOutcomeOld;
-        uint256 qOutcomeNew;
-        for (uint256 i; i < len;) {
-            uint256 qi = qs[i];
-            uint256 ei = qi == 0 ? LMSR.WAD : LMSR.expWad((qi * LMSR.WAD) / b);
-            sumExpOld += ei;
-            uint256 postQty = qi;
-            if (i == outcome) {
-                expOutcomeOld = ei;
-                qOutcomeNew = qi - shares;
-                postQty = qOutcomeNew;
-            }
-            if (postQty > maxQty) maxQty = postQty;
-            unchecked {
-                ++i;
-            }
-        }
-        uint256 expOutcomeNew = qOutcomeNew == 0 ? LMSR.WAD : LMSR.expWad((qOutcomeNew * LMSR.WAD) / b);
-        uint256 cOld = LMSR.wadMul(b, LMSR.lnWad(sumExpOld));
-        uint256 cNew = LMSR.wadMul(b, LMSR.lnWad(sumExpOld - expOutcomeOld + expOutcomeNew));
-        require(cOld > cNew, "MM: non-negative proceeds");
-        proceeds = _toCollateralDown(cOld - cNew);
+        uint256 amountWad;
+        (amountWad, newOutcomeQty, newMaxQty) = LMSR.quote(m.quantities, m.b, outcome, shares, isBuy);
+        amount = isBuy ? _toCollateralUp(amountWad) : _toCollateralDown(amountWad);
     }
 
     function _validateResolverAndTiming(uint256 marketId, uint256 winningOutcome) internal view {

@@ -37,6 +37,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
     function setUp() public {
         collateral = new ERC20Token(0);
         mm = new MarketMaker(address(collateral));
+        mm.confirmCollateralEligibility();
 
         // Deploy PositionToken <-> MarketFactory circular binding
         uint256 factoryNonce = vm.getNonce(address(this)) + 1;
@@ -580,7 +581,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
     }
 
     function test_1369_singleOutcomePurchaseSolvencyBinaryAndMultiOutcome() public {
-        uint256[3] memory outcomeCounts = [uint256(2), uint256(3), uint256(5)];
+        uint256[4] memory outcomeCounts = [uint256(2), uint256(3), uint256(5), uint256(64)];
 
         for (uint256 idx; idx < outcomeCounts.length; ++idx) {
             uint256 n = outcomeCounts[idx];
@@ -635,7 +636,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
         uint16 rawBWhole,
         uint16 rawSharesWhole
     ) public {
-        uint256 numOutcomes = bound(uint256(rawOutcomes), 2, 8);
+        uint256 numOutcomes = bound(uint256(rawOutcomes), 2, 64);
         uint256 b = bound(uint256(rawBWhole), 1, 200) * WAD;
         // Keep shares within LMSR expWad domain (<= 100 * b)
         uint256 maxSharesWhole = (b / WAD) * 50;

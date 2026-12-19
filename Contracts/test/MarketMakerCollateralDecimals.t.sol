@@ -52,6 +52,8 @@ contract MarketMakerCollateralDecimalsTest is Test {
         token6 = new DecimalsToken(6);
         mm18 = new MarketMaker(address(token18));
         mm6 = new MarketMaker(address(token6));
+        mm18.confirmCollateralEligibility();
+        mm6.confirmCollateralEligibility();
         resolutionTime = block.timestamp + 1 days;
         id18 = _setup(mm18, address(token18));
         id6 = _setup(mm6, address(token6));
@@ -92,6 +94,115 @@ contract MarketMakerCollateralDecimalsTest is Test {
     function testCollateralScale() public view {
         assertEq(mm18.collateralScale(), 1);
         assertEq(mm6.collateralScale(), SCALE6);
+    }
+
+    function testMarketCreationRequiresCollateralEligibilityConfirmation() public {
+        ERC20Token unconfirmedToken = new ERC20Token(0);
+        MarketMaker unconfirmedMarketMaker = new MarketMaker(address(unconfirmedToken));
+
+        vm.expectRevert(MarketMaker.CollateralEligibilityUnconfirmed.selector);
+        unconfirmedMarketMaker.createMarket(
+            "unconfirmed collateral",
+            2,
+            B,
+            block.timestamp + 1 days,
+            resolver,
+            0
+        );
+    }
+
+    function testOnlyOwnerCanConfirmCollateralEligibility() public {
+        vm.prank(alice);
+        vm.expectRevert(MarketMaker.Unauthorized.selector);
+        mm18.confirmCollateralEligibility();
+    }
+
+    function testRequiredSubsidyRejectsUnsupportedOutcomeCount() public {
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                MarketMaker.TooManyOutcomes.selector,
+                mm18.MAX_OUTCOMES() + 1,
+                mm18.MAX_OUTCOMES()
+            )
+        );
+        mm18.requiredInitialSubsidy(mm18.MAX_OUTCOMES() + 1, B);
+    }
+
+    function testRequiredSubsidyAtMaximumSupportedLiquidity() public view {
+        uint256 b = uint256(type(uint128).max) * 24 / 100;
+        uint256 subsidy = mm18.requiredInitialSubsidy(mm18.MAX_OUTCOMES(), b);
+
+        assertGt(subsidy, uint256(type(uint128).max) * 99 / 100);
+        assertLe(subsidy, type(uint128).max);
+        assertGt(mm6.requiredInitialSubsidy(mm6.MAX_OUTCOMES(), 1), 0);
+    }
+
+    function testMaximumOutcomesRemainSolventWithSixDecimalCollateral() public {
+        uint256 b = B;
+        uint256 marketId = mm6.createMarket(
+            "maximum outcomes",
+            mm6.MAX_OUTCOMES(),
+            b,
+            resolutionTime,
+            resolver,
+            mm6.requiredInitialSubsidy(mm6.MAX_OUTCOMES(), b)
+        );
+        uint256[3] memory tranches = [b, 10 * b, 39 * b];
+
+        for (uint256 i; i < tranches.length; ++i) {
+            uint256 cost = mm6.getCostToBuy(marketId, mm6.MAX_OUTCOMES() - 1, tranches[i]);
+            vm.prank(alice);
+            mm6.buy(marketId, mm6.MAX_OUTCOMES() - 1, tranches[i]);
+            assertTrue(mm6.isMarketSolvent(marketId));
+            assertGe(mm6.getMarketReserve(marketId), cost);
+        }
+    }
+
+    function testMaximumOutcomesRemainSolventWithZeroDecimalCollateral() public {
+        DecimalsToken token0 = new DecimalsToken(0);
+        MarketMaker mm0 = new MarketMaker(address(token0));
+        mm0.confirmCollateralEligibility();
+        mm0.setApprovedResolver(resolver, true);
+
+        uint256 b = B;
+        uint256 subsidy = mm0.requiredInitialSubsidy(mm0.MAX_OUTCOMES(), b);
+        token0.mint(address(this), 1_000_000);
+        token0.approve(address(mm0), type(uint256).max);
+        uint256 marketId = mm0.createMarket(
+            "zero decimal collateral",
+            mm0.MAX_OUTCOMES(),
+            b,
+            block.timestamp + 1 days,
+            resolver,
+            subsidy
+        );
+
+        mm0.buy(marketId, mm0.MAX_OUTCOMES() - 1, 50 * b);
+
+        assertTrue(mm0.isMarketSolvent(marketId));
+        assertGe(token0.balanceOf(address(mm0)), mm0.totalReservedCollateral());
+    }
+
+    function testNearExpReductionBoundaryRemainsSolventAfterBuyAndSell() public {
+        uint256 b = WAD;
+        uint256 marketId = mm6.createMarket(
+            "exp remainder boundary",
+            mm6.MAX_OUTCOMES(),
+            b,
+            resolutionTime,
+            resolver,
+            mm6.requiredInitialSubsidy(mm6.MAX_OUTCOMES(), b)
+        );
+        uint256 shares = 72 * 693147180559945309 - 1;
+        uint256 outcome = mm6.MAX_OUTCOMES() - 1;
+
+        vm.prank(alice);
+        mm6.buy(marketId, outcome, shares);
+        assertTrue(mm6.isMarketSolvent(marketId));
+
+        vm.prank(alice);
+        mm6.sell(marketId, outcome, shares / 2);
+        assertTrue(mm6.isMarketSolvent(marketId));
     }
 
     function testRejectsCollateralWithMoreThan18Decimals() public {

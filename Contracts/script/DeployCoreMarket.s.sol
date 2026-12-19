@@ -25,6 +25,7 @@ import "../src/FeeHandler.sol";
 /// # Required env vars
 ///   PRIVATE_KEY                 – deployer private key (hex, 0x-prefixed)
 ///   COLLATERAL_TOKEN_ADDRESS    – address of a deployed ERC-20 collateral token
+///   COLLATERAL_NON_REBASING     – set to "true" only after confirming the token does not rebase
 ///   COMMISSION_RECIPIENT        – address that receives the commission portion of fees
 ///
 /// # Optional env vars
@@ -51,14 +52,16 @@ contract DeployCoreMarket is Script {
         uint256 deployerPrivateKey  = vm.envUint("PRIVATE_KEY");
         address deployer            = vm.addr(deployerPrivateKey);
         address collateralToken     = vm.envAddress("COLLATERAL_TOKEN_ADDRESS");
+        bool collateralNonRebasing  = vm.envOr("COLLATERAL_NON_REBASING", false);
         address commissionRecipient = vm.envAddress("COMMISSION_RECIPIENT");
         uint256 feeBps              = vm.envOr("TRADING_FEE_BPS",    uint256(30));
         uint256 rebateBps           = vm.envOr("TRADING_REBATE_BPS", uint256(0));
 
-        _validateInputs(collateralToken, feeBps, rebateBps, commissionRecipient);
+        _validateInputs(collateralToken, collateralNonRebasing, feeBps, rebateBps, commissionRecipient);
 
         vm.startBroadcast(deployerPrivateKey);
         marketMaker = new MarketMaker(collateralToken);
+        marketMaker.confirmCollateralEligibility();
         trading = new Trading(
             address(marketMaker),
             feeBps,
@@ -74,6 +77,7 @@ contract DeployCoreMarket is Script {
 
     function _validateInputs(
         address collateralToken,
+        bool collateralNonRebasing,
         uint256 feeBps,
         uint256 rebateBps,
         address commissionRecipient
@@ -83,6 +87,7 @@ contract DeployCoreMarket is Script {
         // Verify the address actually contains contract code (not a fresh EOA or typo).
         if (collateralToken.code.length == 0)
             revert InvalidCollateralToken(collateralToken);
+        require(collateralNonRebasing, "DeployCoreMarket: collateral must be confirmed non-rebasing");
         require(feeBps <= 1_000,  "DeployCoreMarket: TRADING_FEE_BPS exceeds 10% ceiling");
         require(rebateBps <= feeBps, "DeployCoreMarket: TRADING_REBATE_BPS exceeds fee");
         require(commissionRecipient != address(0),
@@ -153,11 +158,18 @@ contract DeployCoreMarketWithFeeHandler is DeployCoreMarket {
         uint256 deployerPrivateKey  = vm.envUint("PRIVATE_KEY");
         address deployer            = vm.addr(deployerPrivateKey);
         address collateralToken     = vm.envAddress("COLLATERAL_TOKEN_ADDRESS");
+        bool collateralNonRebasing  = vm.envOr("COLLATERAL_NON_REBASING", false);
         address commissionRecipient = vm.envAddress("COMMISSION_RECIPIENT");
         uint256 tradingFeeBps       = vm.envOr("TRADING_FEE_BPS",    uint256(30));
         uint256 rebateBps           = vm.envOr("TRADING_REBATE_BPS", uint256(0));
 
-        _validateInputs(collateralToken, tradingFeeBps, rebateBps, commissionRecipient);
+        _validateInputs(
+            collateralToken,
+            collateralNonRebasing,
+            tradingFeeBps,
+            rebateBps,
+            commissionRecipient
+        );
 
         // ── FeeHandler config (optional) ──────────────────────────────────────
         address feeHandlerAddr = vm.envOr("FEE_HANDLER_ADDRESS", address(0));
@@ -176,6 +188,7 @@ contract DeployCoreMarketWithFeeHandler is DeployCoreMarket {
         vm.startBroadcast(deployerPrivateKey);
 
         marketMaker = new MarketMaker(collateralToken);
+        marketMaker.confirmCollateralEligibility();
         trading = new Trading(
             address(marketMaker),
             tradingFeeBps,

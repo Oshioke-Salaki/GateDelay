@@ -83,7 +83,7 @@ never commit `.env` or paste production secrets into logs.
 | `FeeHandler` | `script/DeployFeeHandler.s.sol:DeployFeeHandler` | None; deployer becomes owner | `PRIVATE_KEY` |
 | `CircuitBreaker` | `script/DeployCircuitBreaker.s.sol:DeployCircuitBreaker` | None; deployer receives admin, breaker, and monitor roles | `PRIVATE_KEY` |
 | `PositionToken` + `MarketFactory` | `script/DeployMarketFactory.s.sol:DeployMarketFactory` | Script predicts the factory CREATE address to bind the token to its factory | `PRIVATE_KEY` |
-| `MarketMaker` + `Trading` | `script/DeployCoreMarket.s.sol:DeployCoreMarket` | Collateral address; fee/rebate basis points; commission recipient | `PRIVATE_KEY`, `COLLATERAL_TOKEN_ADDRESS`, `TRADING_FEE_BPS`, `TRADING_REBATE_BPS`, `COMMISSION_RECIPIENT` |
+| `MarketMaker` + `Trading` | `script/DeployCoreMarket.s.sol:DeployCoreMarket` | Collateral address and non-rebasing attestation; fee/rebate basis points; commission recipient | `PRIVATE_KEY`, `COLLATERAL_TOKEN_ADDRESS`, `COLLATERAL_NON_REBASING=true`, `TRADING_FEE_BPS`, `TRADING_REBATE_BPS`, `COMMISSION_RECIPIENT` |
 | `MarketCap` | `script/DeployMarketCap.s.sol:DeployMarketCap` | None | `PRIVATE_KEY` |
 | `MarketMinter` | `script/DeployMarketMinter.s.sol:DeployMarketMinter` | Existing token address | `PRIVATE_KEY`, `TOKEN_ADDRESS` |
 
@@ -93,6 +93,7 @@ Run from `Contracts/` in PowerShell after setting the environment from `.env`:
 $env:PRIVATE_KEY = "0xYOUR_FUNDED_DEPLOYER_KEY"
 $env:RPC_URL = "https://YOUR_NETWORK_RPC_URL"
 $env:COLLATERAL_TOKEN_ADDRESS = "0xYOUR_COLLATERAL_TOKEN_ADDRESS"
+$env:COLLATERAL_NON_REBASING = "true"
 $env:TRADING_FEE_BPS = "30"
 $env:TRADING_REBATE_BPS = "0"
 $env:COMMISSION_RECIPIENT = "0xYOUR_COMMISSION_RECIPIENT_ADDRESS"
@@ -129,6 +130,18 @@ redeem for one whole collateral token) and every collateral amount (subsidies,
 own base units, converted via `collateralScale = 10**(18 - decimals)`. Collateral
 with more than 18 decimals is rejected. Rounding always favours the market: buy
 costs and subsidies round up, sell proceeds and redemptions round down.
+The LMSR initial subsidy is `b * ln(outcomes)` plus a `5e-5 * b` numerical
+margin and one WAD wei. The margin exceeds the combined bounded underestimation
+of `expWad` (1.8e-5 relative) and `lnWad` (1.3e-5 absolute); trade costs use
+the same deterministic potential, so their errors telescope instead of
+accumulating per trade. Markets support at most 64 outcomes, and quantities
+must remain within `expWad`'s 135-WAD input domain.
+Market creation is disabled until the MarketMaker owner calls
+`confirmCollateralEligibility()`. ERC-20 has no standard way to identify rebasing
+tokens, so this is an explicit attestation: only confirm collateral whose balances
+do not change except through transfers. Rebasing collateral is unsupported; use a
+non-rebasing wrapper or do not configure it. The deployment scripts perform this
+confirmation, so verify the collateral token before broadcasting.
 
 The `PositionToken`/`MarketFactory` pair is a separate market-registry stack;
 it does not currently create or configure markets in the LMSR

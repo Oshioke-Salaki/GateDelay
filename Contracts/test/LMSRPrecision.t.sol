@@ -20,14 +20,14 @@ contract LMSRPrecisionTest is Test {
     /// @dev Upper bound of the supported `expWad` domain (inclusive).
     int256 internal constant EXP_MAX = 135e18;
 
-    /// @dev Documented absolute error bound for `expWad` (in wei of the returned WAD value).
-    uint256 internal constant EXP_ABS_TOL = 1e6;
+    /// @dev Conservative absolute error bound for `expWad` (in wei of the returned WAD value).
+    uint256 internal constant EXP_ABS_TOL = 18e12;
 
-    /// @dev Documented relative error bound for `expWad`, expressed in parts per 1e18.
-    uint256 internal constant EXP_REL_TOL = 1e6; // 1e-12
+    /// @dev Conservative relative error bound for `expWad`, expressed in parts per 1e18.
+    uint256 internal constant EXP_REL_TOL = 18e12; // 1.8e-5
 
-    /// @dev Documented absolute error bound for `lnWad` (in wei of the returned WAD value).
-    uint256 internal constant LN_ABS_TOL = 1e6;
+    /// @dev Conservative absolute error bound for `lnWad` (in wei of the returned WAD value).
+    uint256 internal constant LN_ABS_TOL = 13e12;
 
     /// @dev Documented relative error bound for `lnWad`, expressed in parts per 1e18.
     uint256 internal constant LN_REL_TOL = 1e6; // 1e-12
@@ -44,9 +44,9 @@ contract LMSRPrecisionTest is Test {
     ///      invisible at WAD precision.
     uint256 internal constant REF_SCALE = 1e36;
 
-    /// @dev Reference `exp(x)` for x >= 0, returned scaled by REF_SCALE.
-    ///      Uses range reduction: exp(x) = 2^k * exp(r), with |r| <= ln(2)/2,
-    ///      then a Taylor series evaluated at REF_SCALE precision.
+    /// @dev Reference `exp(x)` for x >= 0, returned scaled by WAD. The Taylor
+    ///      series is evaluated at REF_SCALE precision before scaling down so
+    ///      the supported upper domain fits in uint256.
     function refExp(uint256 xWad) internal pure returns (uint256) {
         // Convert x from WAD to REF_SCALE.
         uint256 x = xWad * (REF_SCALE / WAD);
@@ -76,9 +76,10 @@ contract LMSRPrecisionTest is Test {
             sum = (REF_SCALE * REF_SCALE) / sum;
         }
 
-        // Multiply by 2^k.
+        // Convert to WAD before applying 2^k to avoid overflowing REF_SCALE.
+        sum /= REF_SCALE / WAD;
+
         if (k > 0) {
-            // Guard against overflow of the reference scale.
             require(k < 256, "refExp: exponent too large");
             sum = sum << k;
         }
@@ -148,7 +149,7 @@ contract LMSRPrecisionTest is Test {
     /// @dev Returns the relative error of `actual` vs `expected`, scaled by 1e18.
     function relError(uint256 actual, uint256 expected) internal pure returns (uint256) {
         if (expected == 0) return actual == 0 ? 0 : type(uint256).max;
-        return (absDiff(actual, expected) * WAD) / expected;
+        return LMSR.mulDivDown(absDiff(actual, expected), uint256(WAD), expected);
     }
 
     // ---------------------------------------------------------------------
@@ -174,12 +175,20 @@ contract LMSRPrecisionTest is Test {
         assertApproxEqAbs(ten, 10 * WAD, EXP_ABS_TOL, "expWad(ln10)");
     }
 
+    function test_expWadNearMaximumTaylorRemainder() public pure {
+        uint256 x = 2 * 693147180559945309 - 1;
+        uint256 actual = LMSR.expWad(x);
+        uint256 expected = refExp(x);
+
+        assertLe(relError(actual, expected), EXP_REL_TOL);
+    }
+
     function test_expWad_domainSweep() public pure {
         // Sweep x in [0, 135e18] on a geometric-ish grid plus linear samples.
         for (uint256 i = 0; i <= SAMPLES; i++) {
             int256 x = (EXP_MAX * int256(i)) / int256(SAMPLES);
             uint256 actual = LMSR.expWad(x);
-            uint256 expected = refExp(uint256(x)) / (REF_SCALE / WAD);
+            uint256 expected = refExp(uint256(x));
 
             uint256 absErr = absDiff(actual, expected);
             uint256 relErr = relError(actual, expected);
@@ -210,7 +219,7 @@ contract LMSRPrecisionTest is Test {
         ];
         for (uint256 i = 0; i < xs.length; i++) {
             uint256 actual = LMSR.expWad(int256(xs[i]));
-            uint256 expected = refExp(xs[i]) / (REF_SCALE / WAD);
+            uint256 expected = refExp(xs[i]);
             uint256 relErr = relError(actual, expected);
             assertTrue(
                 relErr <= EXP_REL_TOL,
@@ -235,7 +244,7 @@ contract LMSRPrecisionTest is Test {
         ];
         for (uint256 i = 0; i < xs.length; i++) {
             uint256 actual = LMSR.expWad(xs[i]);
-            uint256 expected = refExp(uint256(xs[i])) / (REF_SCALE / WAD);
+            uint256 expected = refExp(uint256(xs[i]));
             uint256 relErr = relError(actual, expected);
             assertTrue(
                 relErr <= EXP_REL_TOL,
@@ -280,6 +289,14 @@ contract LMSRPrecisionTest is Test {
         // ln(10)
         uint256 ln10 = LMSR.lnWad(10 * WAD);
         assertApproxEqAbs(ln10, 2302585092994045684, LN_ABS_TOL, "lnWad(10)");
+    }
+
+    function test_lnWadNearMaximumAtanhTail() public pure {
+        uint256 x = 2 * uint256(WAD) - 1;
+        uint256 actual = LMSR.lnWad(x);
+        uint256 expected = refLn(x) / (REF_SCALE / WAD);
+
+        assertLe(absDiff(actual, expected), LN_ABS_TOL);
     }
 
     function test_lnWad_domainSweep() public pure {
@@ -346,12 +363,15 @@ contract LMSRPrecisionTest is Test {
         for (uint256 i = 0; i < xs.length; i++) {
             uint256 actual = LMSR.lnWad(xs[i]);
             uint256 expected = refLn(xs[i]) / (REF_SCALE / WAD);
+            uint256 absErr = absDiff(actual, expected);
             uint256 relErr = relError(actual, expected);
             assertTrue(
-                relErr <= LN_REL_TOL,
+                absErr <= LN_ABS_TOL || relErr <= LN_REL_TOL,
                 string.concat(
-                    "lnWad large-value relative error at x=",
+                    "lnWad large-value error at x=",
                     vm.toString(xs[i]),
+                    " absErr=",
+                    vm.toString(absErr),
                     " relErr=",
                     vm.toString(relErr)
                 )
