@@ -194,8 +194,12 @@ contract MarketMaker {
     /// @notice Address allowed to halt (not resume) trading alongside the owner.
     address public pauseGuardian;
 
+    /// @notice Whether the owner attested that this contract's collateral does not rebase.
+    bool public collateralEligibilityConfirmed;
+
     // ── Events ────────────────────────────────────────────────────────────────
 
+    event CollateralEligibilityConfirmed(address indexed collateralToken, address indexed confirmer);
     event MarketCreated(uint256 indexed marketId, address indexed creator, uint256 numOutcomes, uint256 b);
     event MarketConfigured(
         uint256 indexed marketId,
@@ -270,6 +274,7 @@ contract MarketMaker {
     error Reentrancy();
     error ReserveOverflow();
     error UnsupportedCollateralDecimals(uint8 decimals);
+    error CollateralEligibilityUnconfirmed();
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -346,6 +351,14 @@ contract MarketMaker {
         if (_marketFactory == address(0)) revert ZeroAddress();
         marketFactory = _marketFactory;
         emit MarketFactoryUpdated(_marketFactory);
+    }
+
+    /// @notice Attest that the immutable collateral token does not rebase.
+    /// @dev ERC-20 has no standard rebasing capability query. The owner must only
+    ///      confirm collateral whose balances remain stable outside transfers.
+    function confirmCollateralEligibility() external onlyOwner {
+        collateralEligibilityConfirmed = true;
+        emit CollateralEligibilityConfirmed(address(collateral), msg.sender);
     }
 
     /// @notice Reassign the designated resolver for an unresolved market.
@@ -836,6 +849,7 @@ contract MarketMaker {
         internal
         returns (uint256 marketId)
     {
+        if (!collateralEligibilityConfirmed) revert CollateralEligibilityUnconfirmed();
         require(params.numOutcomes >= 2, "MM: need >= 2 outcomes");
         if (params.numOutcomes > MAX_OUTCOMES) revert TooManyOutcomes(params.numOutcomes, MAX_OUTCOMES);
         require(params.b > 0, "MM: b must be > 0");

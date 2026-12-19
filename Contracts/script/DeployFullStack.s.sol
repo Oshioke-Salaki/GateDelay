@@ -37,6 +37,7 @@ import "../src/Trading.sol";
 /// ─────────────────────────────────────────────────────────────────────────────
 ///   PRIVATE_KEY                   deployer private key (hex, 0x-prefixed)
 ///   COLLATERAL_TOKEN_ADDRESS      deployed ERC-20 collateral token
+///   COLLATERAL_NON_REBASING       set to "true" only after confirming the token does not rebase
 ///   COMMISSION_RECIPIENT          address that receives the Trading commission
 ///
 /// ─────────────────────────────────────────────────────────────────────────────
@@ -110,6 +111,7 @@ contract DeployFullStack is Script {
 
         // ── Required args ─────────────────────────────────────────────────────
         address collateralToken     = vm.envAddress("COLLATERAL_TOKEN_ADDRESS");
+        bool collateralNonRebasing  = vm.envOr("COLLATERAL_NON_REBASING", false);
         address commissionRecipient = vm.envAddress("COMMISSION_RECIPIENT");
 
         // ── Trading params ────────────────────────────────────────────────────
@@ -121,6 +123,8 @@ contract DeployFullStack is Script {
             "DeployFullStack: COLLATERAL_TOKEN_ADDRESS not set");
         require(collateralToken.code.length > 0,
             "DeployFullStack: COLLATERAL_TOKEN_ADDRESS has no code");
+        require(collateralNonRebasing,
+            "DeployFullStack: collateral must be confirmed non-rebasing");
         require(commissionRecipient != address(0),
             "DeployFullStack: COMMISSION_RECIPIENT not set");
         require(tradingFeeBps <= 1_000,
@@ -221,6 +225,7 @@ contract DeployFullStack is Script {
 
         // 4. MarketMaker + 5. Trading ─────────────────────────────────────────
         d.marketMaker = new MarketMaker(collateralToken);
+        d.marketMaker.confirmCollateralEligibility();
         d.trading = new Trading(
             address(d.marketMaker),
             tradingFeeBps,

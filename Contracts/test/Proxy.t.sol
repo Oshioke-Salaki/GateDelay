@@ -47,9 +47,27 @@ contract ProxyTest is Test {
         require(success2);
         uint256 value = abi.decode(result, (uint256));
         assertEq(value, 42);
+        assertEq(vm.load(address(proxy), bytes32(0)), bytes32(uint256(42)));
         assertEq(proxy.getImplementation(), address(impl1));
         assertEq(proxy.getAdmin(), admin);
         assertEq(proxy.getUpgradeCount(), 1);
+    }
+
+    function test_MetadataUsesERC1967Slots() public {
+        bytes32 implementationSlot = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
+        bytes32 adminSlot = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
+
+        assertEq(vm.load(address(proxy), implementationSlot), bytes32(uint256(uint160(address(impl1)))));
+        assertEq(vm.load(address(proxy), adminSlot), bytes32(uint256(uint160(admin))));
+
+        vm.prank(admin);
+        proxy.upgradeTo(address(impl2));
+        assertEq(vm.load(address(proxy), implementationSlot), bytes32(uint256(uint160(address(impl2)))));
+
+        address newAdmin = address(0x3);
+        vm.prank(admin);
+        proxy.changeAdmin(newAdmin);
+        assertEq(vm.load(address(proxy), adminSlot), bytes32(uint256(uint160(newAdmin))));
     }
 
     function test_UpgradeTo() public {
