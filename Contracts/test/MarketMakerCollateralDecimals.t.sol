@@ -52,6 +52,8 @@ contract MarketMakerCollateralDecimalsTest is Test {
         token6 = new DecimalsToken(6);
         mm18 = new MarketMaker(address(token18));
         mm6 = new MarketMaker(address(token6));
+        mm18.confirmCollateralEligibility();
+        mm6.confirmCollateralEligibility();
         resolutionTime = block.timestamp + 1 days;
         id18 = _setup(mm18, address(token18));
         id6 = _setup(mm6, address(token6));
@@ -92,6 +94,27 @@ contract MarketMakerCollateralDecimalsTest is Test {
     function testCollateralScale() public view {
         assertEq(mm18.collateralScale(), 1);
         assertEq(mm6.collateralScale(), SCALE6);
+    }
+
+    function testMarketCreationRequiresCollateralEligibilityConfirmation() public {
+        ERC20Token unconfirmedToken = new ERC20Token(0);
+        MarketMaker unconfirmedMarketMaker = new MarketMaker(address(unconfirmedToken));
+
+        vm.expectRevert(MarketMaker.CollateralEligibilityUnconfirmed.selector);
+        unconfirmedMarketMaker.createMarket(
+            "unconfirmed collateral",
+            2,
+            B,
+            block.timestamp + 1 days,
+            resolver,
+            0
+        );
+    }
+
+    function testOnlyOwnerCanConfirmCollateralEligibility() public {
+        vm.prank(alice);
+        vm.expectRevert(MarketMaker.Unauthorized.selector);
+        mm18.confirmCollateralEligibility();
     }
 
     function testRejectsCollateralWithMoreThan18Decimals() public {

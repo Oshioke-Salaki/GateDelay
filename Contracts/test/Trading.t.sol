@@ -34,6 +34,7 @@ contract TradingTest is Test {
     function setUp() public {
         token = new ERC20Token(0);
         mm = new MarketMaker(address(token));
+        mm.confirmCollateralEligibility();
         trading = new Trading(address(mm), FEE, 0, address(this)); // 0 rebate, this as commission recipient
 
         token.addMinter(address(mm));

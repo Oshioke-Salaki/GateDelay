@@ -58,6 +58,7 @@ contract CoreFlowGasTest is Test {
     function test_gas_trade() public {
         ERC20Token token = new ERC20Token(0);
         MarketMaker mm = new MarketMaker(address(token));
+        mm.confirmCollateralEligibility();
         Trading trading = new Trading(address(mm), 30, 0, address(this));
         mm.setApprovedWrapper(address(trading), true);
         address resolver = address(0xBEEF);

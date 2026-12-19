@@ -37,6 +37,7 @@ contract MarketMakerCanonicalArchitectureTest is Test {
     function setUp() public {
         collateral = new ERC20Token(0);
         mm = new MarketMaker(address(collateral));
+        mm.confirmCollateralEligibility();
 
         // Deploy PositionToken <-> MarketFactory circular binding
         uint256 factoryNonce = vm.getNonce(address(this)) + 1;
