@@ -106,3 +106,24 @@ export class SocialLoginDto {
   @Matches(/\S/, { message: 'accessToken must not be blank' })
   accessToken: string;
 }
+
+export class LinkSocialAccountDto {
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(['google', 'twitter'])
+  provider: 'google' | 'twitter';
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
+  @MaxLength(2048)
+  @Matches(/\S/, { message: 'accessToken must not be blank' })
+  accessToken: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(1)
+  @MaxLength(128)
+  @Matches(/\S/, { message: 'password must not be blank' })
+  password: string;
+}

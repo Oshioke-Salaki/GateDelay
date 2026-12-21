@@ -228,6 +228,121 @@ describe('AuthService abuse paths', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
+  it('does not link Google to a password account by matching email', async () => {
+    await service.register({
+      email: 'pilot@gatedelay.com',
+      password: validPassword,
+    });
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        iss: 'https://accounts.google.com',
+        aud: 'test-google-client-id.apps.googleusercontent.com',
+        sub: 'google-sub-1',
+        email: 'pilot@gatedelay.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        name: 'Pilot',
+      }),
+    });
+
+    await expect(
+      service.socialLogin({
+        provider: 'google',
+        accessToken: 'google-token',
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    global.fetch = originalFetch;
+  });
+
+  it('allows explicitly password-authenticated Google linking', async () => {
+    const registration = await service.register({
+      email: 'pilot@gatedelay.com',
+      password: validPassword,
+    });
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        iss: 'https://accounts.google.com',
+        aud: 'test-google-client-id.apps.googleusercontent.com',
+        sub: 'google-sub-link',
+        email: 'pilot@gatedelay.com',
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        name: 'Pilot',
+      }),
+    });
+
+    await expect(
+      service.linkGoogleAccount(
+        registration.user.id,
+        'google-token',
+        validPassword,
+      ),
+    ).resolves.toEqual({ message: 'Social account linked successfully' });
+    global.fetch = originalFetch;
+  });
+
+  it('bounds replay history and cleans it only after refresh expiry and grace', async () => {
+    const tokens = await service.register({
+      email: 'replay@gatedelay.com',
+      password: validPassword,
+    });
+    await service.refreshTokens(tokens.refreshToken);
+
+    expect(
+      service.cleanupUsedRefreshTokenHistory(new Date(Date.now() + 1000)),
+    ).toBe(0);
+    expect(
+      service.cleanupUsedRefreshTokenHistory(
+        new Date(Date.now() + 8 * 24 * 60 * 60 * 1000),
+      ),
+    ).toBe(1);
+  });
+
+  it('allows only one concurrent password-reset completion', async () => {
+    await service.register({
+      email: 'reset@gatedelay.com',
+      password: validPassword,
+    });
+    (uuidv4 as jest.Mock)
+      .mockReturnValueOnce('concurrent-reset-record')
+      .mockReturnValueOnce('concurrent-reset-token');
+    await service.forgotPassword({ email: 'reset@gatedelay.com' });
+
+    const results = await Promise.allSettled([
+      service.resetPassword({
+        token: 'concurrent-reset-token',
+        password: 'FirstPass2',
+      }),
+      service.resetPassword({
+        token: 'concurrent-reset-token',
+        password: 'SecondPass3',
+      }),
+    ]);
+
+    expect(
+      results.filter((result) => result.status === 'fulfilled'),
+    ).toHaveLength(1);
+  });
+
+  it('creates reset and outbox records together and delivers only once', async () => {
+    await service.register({
+      email: 'delivery@gatedelay.com',
+      password: validPassword,
+    });
+    await service.forgotPassword({ email: 'delivery@gatedelay.com' });
+
+    await (service as any).processResetOutbox();
+    await (service as any).processResetOutbox();
+
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const outbox = (service as any).resetOutbox as Map<string, any>;
+    expect([...outbox.values()][0].status).toBe('completed');
+  });
+
   it('JwtStrategy validate method throws UnauthorizedException when sub is missing', async () => {
     const mockConfig = {
       get: jest.fn(() => 'jwtsecret'),
