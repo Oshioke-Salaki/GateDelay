@@ -175,8 +175,11 @@ contract MarketSettlement {
     /// @param user User address affected by this operation.
     /// @param amount Amount to process, in the relevant token units.
     /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Payout collateral is transferred from the market pool before any distribution is
+    ///     recorded or emitted; a failed transfer reverts and records nothing.
     /// @dev Reverts: `SettlementNotInitialized` if `settlement.status == SettlementStatus.PENDING ||
     ///     settlement.status == SettlementStatus.FAILED` is true.
+    ///     `ZeroAddress` if `user == address(0)` is true.
     ///     `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
     ///     `InvalidSettlementAmount` if `amount > settlement.remainingAmount` is true.
     function processPayout(
@@ -191,17 +194,21 @@ contract MarketSettlement {
             settlement.status == SettlementStatus.FAILED
         ) revert SettlementNotInitialized();
         if (settlement.status == SettlementStatus.COMPLETE) revert AlreadySettled();
+        if (user == address(0)) revert ZeroAddress();
         if (amount > settlement.remainingAmount) revert InvalidSettlementAmount();
         SettlementStatus oldStatus = settlement.status;
         uint256 oldDistributedAmount = settlement.distributedAmount;
         uint256 oldRemainingAmount = settlement.remainingAmount;
+
+        // Execute the payout transfer before recording any distribution
+        LiquidityPool(resolution.getPool(market)).withdrawForSettlement(user, amount);
 
         // Record payout
         _payoutRecords[market].push(PayoutRecord({
             recipient: user,
             amount: amount,
             timestamp: block.timestamp,
-            claimed: false
+            claimed: true
         }));
 
         _claimedPayouts[market][user] += amount;
@@ -237,8 +244,11 @@ contract MarketSettlement {
     /// @param users Address associated with users.
     /// @param amounts Numeric amounts used by this operation.
     /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Payout collateral is transferred from the market pool before any distribution is
+    ///     recorded or emitted; a failed transfer reverts and records nothing.
     /// @dev Reverts: `SettlementNotInitialized` if `settlement.status == SettlementStatus.PENDING ||
     ///     settlement.status == SettlementStatus.FAILED` is true.
+    ///     `ZeroAddress` if `users[i] == address(0)` is true.
     ///     `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
     ///     `InvalidSettlementAmount` if `totalBatchAmount > settlement.remainingAmount` is true.
     ///     "Array length mismatch" if `users.length == amounts.length` is false.
@@ -266,12 +276,19 @@ contract MarketSettlement {
 
         if (totalBatchAmount > settlement.remainingAmount) revert InvalidSettlementAmount();
 
+        LiquidityPool pool = LiquidityPool(resolution.getPool(market));
+
         for (uint256 i = 0; i < users.length; i++) {
+            if (users[i] == address(0)) revert ZeroAddress();
+
+            // Execute the payout transfer before recording any distribution
+            pool.withdrawForSettlement(users[i], amounts[i]);
+
             _payoutRecords[market].push(PayoutRecord({
                 recipient: users[i],
                 amount: amounts[i],
                 timestamp: block.timestamp,
-                claimed: false
+                claimed: true
             }));
 
             _claimedPayouts[market][users[i]] += amounts[i];

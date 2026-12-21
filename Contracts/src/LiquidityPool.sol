@@ -40,6 +40,7 @@ contract LiquidityPool is ReentrancyGuard {
     error InsufficientLPBalance();
     error MarketFinalised();
     error NotResolution();
+    error NotSettlement();
     error InsufficientPoolBalance();
 
     // -------------------------------------------------------------------------
@@ -77,6 +78,9 @@ contract LiquidityPool is ReentrancyGuard {
 
     /// @dev Address of the Resolution contract authorised to withdraw for payouts
     address public resolution;
+
+    /// @dev Address of the MarketSettlement contract authorised to withdraw for payouts
+    address public settlement;
 
     // Embedded LP token storage
     mapping(address => uint256) private _lpBalances;
@@ -201,6 +205,13 @@ contract LiquidityPool is ReentrancyGuard {
         resolution = _resolution;
     }
 
+    /// @notice Set the MarketSettlement contract address authorised to withdraw collateral for payouts.
+    /// @param _settlement Address associated with settlement.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function setSettlement(address _settlement) external {
+        settlement = _settlement;
+    }
+
     /// @notice Withdraw collateral to a recipient for payout/refund. Only callable by the Resolution contract.
     /// @param to Destination address for the transfer.
     /// @param amount Amount to process, in the relevant token units.
@@ -209,6 +220,19 @@ contract LiquidityPool is ReentrancyGuard {
     ///     `InsufficientPoolBalance` if `amount > totalLiquidity` is true.
     function withdrawForResolution(address to, uint256 amount) external nonReentrant {
         if (msg.sender != resolution) revert NotResolution();
+        if (amount > totalLiquidity) revert InsufficientPoolBalance();
+        totalLiquidity -= amount;
+        _pushCollateral(to, amount);
+    }
+
+    /// @notice Withdraw collateral to a recipient for settlement payouts. Only callable by the MarketSettlement contract.
+    /// @param to Destination address for the transfer.
+    /// @param amount Amount to process, in the relevant token units.
+    /// @dev Access: Caller permissions are checked against the sender or assigned roles.
+    /// @dev Reverts: `NotSettlement` if `msg.sender != settlement` is true.
+    ///     `InsufficientPoolBalance` if `amount > totalLiquidity` is true.
+    function withdrawForSettlement(address to, uint256 amount) external nonReentrant {
+        if (msg.sender != settlement) revert NotSettlement();
         if (amount > totalLiquidity) revert InsufficientPoolBalance();
         totalLiquidity -= amount;
         _pushCollateral(to, amount);

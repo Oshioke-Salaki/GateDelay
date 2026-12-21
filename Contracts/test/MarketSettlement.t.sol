@@ -71,6 +71,9 @@ contract MarketSettlementTest is Test {
             address(resolution)
         );
 
+        // Authorise the settlement contract to execute payout transfers
+        pool.setSettlement(address(settlement));
+
         // Fund pool
         collateral.approve(address(pool), 10_000 ether);
         pool.deposit(10_000 ether);
@@ -179,9 +182,19 @@ contract MarketSettlementTest is Test {
         uint256 claimed = settlement.getClaimedPayout(market, alice);
         assertEq(claimed, 1000 ether);
 
+        // Collateral actually moved to the recipient and left the pool
+        assertEq(collateral.balanceOf(alice), 1000 ether);
+        assertEq(pool.totalLiquidity(), 9000 ether);
+
         MarketSettlement.Settlement memory s = settlement.getSettlement(market);
         assertEq(s.distributedAmount, 1000 ether);
         assertEq(s.remainingAmount, 9000 ether);
+
+        MarketSettlement.PayoutRecord[] memory records = settlement.getPayoutRecords(market);
+        assertEq(records.length, 1);
+        assertEq(records[0].recipient, alice);
+        assertEq(records[0].amount, 1000 ether);
+        assertTrue(records[0].claimed);
     }
 
     function test_processBatchPayouts() public {
@@ -203,9 +216,56 @@ contract MarketSettlementTest is Test {
         assertEq(settlement.getClaimedPayout(market, alice), 3000 ether);
         assertEq(settlement.getClaimedPayout(market, bob), 2000 ether);
 
+        // Collateral actually moved to the recipients and left the pool
+        assertEq(collateral.balanceOf(alice), 3000 ether);
+        assertEq(collateral.balanceOf(bob), 2000 ether);
+        assertEq(pool.totalLiquidity(), 5000 ether);
+
         MarketSettlement.Settlement memory s = settlement.getSettlement(market);
         assertEq(s.distributedAmount, 5000 ether);
         assertEq(s.participantCount, 2);
+
+        MarketSettlement.PayoutRecord[] memory records = settlement.getPayoutRecords(market);
+        assertEq(records.length, 2);
+        assertTrue(records[0].claimed);
+        assertTrue(records[1].claimed);
+    }
+
+    function test_processPayout_revertsWhenTransferFails() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        // A settlement contract the pool has not authorised cannot move
+        // collateral, and nothing may be recorded for such a payout
+        MarketSettlement unwiredSettlement = new MarketSettlement(
+            address(positionToken),
+            address(factory),
+            address(resolution)
+        );
+        unwiredSettlement.initiateSettlement(market, address(pool));
+
+        vm.expectRevert(LiquidityPool.NotSettlement.selector);
+        unwiredSettlement.processPayout(market, alice, 100 ether);
+
+        MarketSettlement.Settlement memory s = unwiredSettlement.getSettlement(market);
+        assertEq(s.distributedAmount, 0);
+        assertEq(s.remainingAmount, 10_000 ether);
+        assertEq(collateral.balanceOf(alice), 0);
+        assertEq(pool.totalLiquidity(), 10_000 ether);
+        assertEq(unwiredSettlement.getPayoutRecords(market).length, 0);
+        assertEq(settlement.getPayoutRecords(market).length, 0);
+    }
+
+    function test_processPayout_revertsForZeroRecipient() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        settlement.initiateSettlement(market, address(pool));
+
+        vm.expectRevert(MarketSettlement.ZeroAddress.selector);
+        settlement.processPayout(market, address(0), 100 ether);
     }
 
     function test_settlementComplete() public {
@@ -219,6 +279,10 @@ contract MarketSettlementTest is Test {
         settlement.processPayout(market, alice, 10_000 ether);
 
         assertTrue(settlement.isSettlementComplete(market));
+
+        // Collateral fully transferred out of the pool
+        assertEq(collateral.balanceOf(alice), 10_000 ether);
+        assertEq(pool.totalLiquidity(), 0);
         
         MarketSettlement.SettlementStatus status = settlement.getSettlementStatus(market);
         assertEq(uint256(status), uint256(MarketSettlement.SettlementStatus.COMPLETE));
