@@ -86,7 +86,83 @@ contract MarketSettlementTest is Test {
 
         MarketSettlement.Settlement memory s = settlement.getSettlement(market);
         assertEq(s.totalAmount, 10_000 ether);
-        assertEq(uint256(s.status), uint256(MarketSettlement.SettlementStatus.PENDING));
+        assertEq(uint256(s.status), uint256(MarketSettlement.SettlementStatus.INITIALIZED));
+        assertTrue(settlement.isSettlementInitialized(market));
+        assertFalse(settlement.isSettlementComplete(market));
+    }
+
+    function test_initiateSettlement_revertsAfterPartialDistribution() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        settlement.initiateSettlement(market, address(pool));
+        settlement.processPayout(market, alice, 1000 ether);
+
+        vm.expectRevert(MarketSettlement.SettlementAlreadyInitialized.selector);
+        settlement.initiateSettlement(market, address(pool));
+
+        MarketSettlement.Settlement memory s = settlement.getSettlement(market);
+        assertEq(s.distributedAmount, 1000 ether);
+        assertEq(s.remainingAmount, 9000 ether);
+        assertEq(uint256(s.status), uint256(MarketSettlement.SettlementStatus.PARTIAL));
+    }
+
+    function test_initiateSettlement_retryPreservesDistributionTotals() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        settlement.initiateSettlement(market, address(pool));
+
+        // Retry initiation: totals are refreshed from the pool and no
+        // distribution progress is reset
+        settlement.initiateSettlement(market, address(pool));
+
+        MarketSettlement.Settlement memory s = settlement.getSettlement(market);
+        assertEq(s.totalAmount, 10_000 ether);
+        assertEq(s.distributedAmount, 0);
+        assertEq(s.remainingAmount, 10_000 ether);
+        assertEq(s.participantCount, 0);
+        assertEq(uint256(s.status), uint256(MarketSettlement.SettlementStatus.INITIALIZED));
+
+        // Distribution progress recorded after a retry is never overwritten
+        settlement.processPayout(market, alice, 2000 ether);
+
+        vm.expectRevert(MarketSettlement.SettlementAlreadyInitialized.selector);
+        settlement.initiateSettlement(market, address(pool));
+
+        MarketSettlement.Settlement memory s2 = settlement.getSettlement(market);
+        assertEq(s2.totalAmount, 10_000 ether);
+        assertEq(s2.distributedAmount, 2000 ether);
+        assertEq(s2.remainingAmount, 8000 ether);
+        assertEq(s2.participantCount, 1);
+        assertEq(uint256(s2.status), uint256(MarketSettlement.SettlementStatus.PARTIAL));
+    }
+
+    function test_processPayout_revertsWhenNotInitialized() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        vm.expectRevert(MarketSettlement.SettlementNotInitialized.selector);
+        settlement.processPayout(market, alice, 0);
+
+        assertFalse(settlement.isSettlementInitialized(market));
+    }
+
+    function test_processBatchPayouts_revertsWhenNotInitialized() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+
+        address[] memory users = new address[](1);
+        uint256[] memory amounts = new uint256[](1);
+        users[0] = alice;
+        amounts[0] = 0;
+
+        vm.expectRevert(MarketSettlement.SettlementNotInitialized.selector);
+        settlement.processBatchPayouts(market, users, amounts);
     }
 
     function test_processPayout() public {
