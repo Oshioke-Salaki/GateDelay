@@ -48,6 +48,9 @@ export class AuthService {
   private providerIdentitiesByUser: Map<string, Set<string>> = new Map();
   private usedRefreshTokens: Map<string, UsedRefreshToken> = new Map(); // tokenId -> replay record
   private refreshRotationLocks: Set<string> = new Set();
+  // Worker identity + run claim for password-reset outbox delivery leases
+  private readonly resetOutboxWorkerId = `reset-outbox-${process.pid}-${crypto.randomUUID()}`;
+  private resetOutboxRunClaimed = false;
 
   constructor(
     private jwtService: JwtService,
@@ -318,6 +321,7 @@ export class AuthService {
         if (outbox.status !== 'completed') {
           outbox.status = 'expired';
           outbox.processingUntil = undefined;
+          outbox.processingOwner = undefined;
           outbox.completedAt = new Date();
         }
       }
@@ -623,77 +627,107 @@ export class AuthService {
   }
 
   private async processResetOutbox(): Promise<void> {
-    const now = new Date();
-    for (const entry of this.resetOutbox.values()) {
-      if (
-        entry.status === 'processing' &&
-        entry.processingUntil &&
-        entry.processingUntil <= now
-      ) {
-        entry.status = 'pending';
-        entry.processingUntil = undefined;
-        entry.error = undefined;
-      }
-      if (
-        entry.status !== 'pending' ||
-        entry.attempts >= 3 ||
-        (entry.nextAttemptAt && entry.nextAttemptAt > now)
-      ) {
-        continue;
-      }
-
-      entry.status = 'processing';
-      entry.processingUntil = new Date(Date.now() + 30_000);
-
-      try {
-        const passwordReset = this.passwordResets.get(entry.tokenHash);
-        if (!passwordReset) {
-          entry.status = 'dead_letter';
-          entry.error = 'Password reset record not found';
-          continue;
-        }
-
-        if (passwordReset.expiresAt < new Date()) {
-          entry.status = 'expired';
-          continue;
-        }
-        if (passwordReset.consumed) {
-          entry.status = 'completed';
-          entry.completedAt = new Date();
-          continue;
-        }
-        if (!passwordReset.encryptedToken) {
-          entry.status = 'dead_letter';
-          entry.error = 'Secure reset delivery data unavailable';
-          continue;
-        }
-
-        const rawToken = this.decryptResetToken(passwordReset.encryptedToken);
-        entry.lastAttemptAt = new Date();
-        await this.sendResetEmail(entry.email, rawToken);
-        entry.attempts++;
-        entry.status = 'completed';
-        entry.sentAt = new Date();
-        entry.completedAt = new Date();
-        entry.processingUntil = undefined;
-        entry.error = undefined;
-        passwordReset.encryptedToken = undefined;
-        this.logger.log('Password reset delivery completed');
-      } catch (error) {
-        entry.attempts++;
-        entry.lastAttemptAt = new Date();
-        entry.processingUntil = undefined;
-        entry.error = 'Password reset delivery failed';
-        if (entry.attempts >= 3) {
-          entry.status = 'dead_letter';
-          this.logger.error('Password reset delivery reached retry limit');
-        } else {
+    // Claim the delivery run so overlapping timer ticks or concurrent callers
+    // cannot walk the outbox at the same time.
+    if (this.resetOutboxRunClaimed) {
+      return;
+    }
+    this.resetOutboxRunClaimed = true;
+    try {
+      const now = new Date();
+      for (const entry of this.resetOutbox.values()) {
+        if (entry.status === 'processing') {
+          if (entry.processingOwner === this.resetOutboxWorkerId) {
+            // Already claimed by this worker; nothing to do.
+            continue;
+          }
+          if (entry.processingUntil && entry.processingUntil > now) {
+            // Another worker holds an unexpired lease on this entry.
+            continue;
+          }
+          // Lease expired: release it so the entry can be reclaimed below.
           entry.status = 'pending';
-          entry.nextAttemptAt = new Date(
-            Date.now() + 1000 * Math.pow(2, entry.attempts - 1),
-          );
+          entry.processingOwner = undefined;
+          entry.processingUntil = undefined;
+          entry.error = undefined;
+        }
+        if (
+          entry.status !== 'pending' ||
+          entry.attempts >= 3 ||
+          (entry.nextAttemptAt && entry.nextAttemptAt > now)
+        ) {
+          continue;
+        }
+
+        // Claim the entry through a lease before any delivery work starts.
+        entry.status = 'processing';
+        entry.processingOwner = this.resetOutboxWorkerId;
+        entry.processingUntil = new Date(Date.now() + 30_000);
+
+        try {
+          const passwordReset = this.passwordResets.get(entry.tokenHash);
+          if (!passwordReset) {
+            entry.status = 'dead_letter';
+            entry.error = 'Password reset record not found';
+            entry.processingOwner = undefined;
+            entry.processingUntil = undefined;
+            continue;
+          }
+
+          if (passwordReset.expiresAt < new Date()) {
+            entry.status = 'expired';
+            entry.processingOwner = undefined;
+            entry.processingUntil = undefined;
+            continue;
+          }
+          if (passwordReset.consumed) {
+            entry.status = 'completed';
+            entry.completedAt = new Date();
+            entry.processingOwner = undefined;
+            entry.processingUntil = undefined;
+            continue;
+          }
+          if (!passwordReset.encryptedToken) {
+            entry.status = 'dead_letter';
+            entry.error = 'Secure reset delivery data unavailable';
+            entry.processingOwner = undefined;
+            entry.processingUntil = undefined;
+            continue;
+          }
+
+          const rawToken = this.decryptResetToken(passwordReset.encryptedToken);
+          entry.lastAttemptAt = new Date();
+          // Refresh the lease so it covers the delivery attempt itself.
+          entry.processingUntil = new Date(Date.now() + 30_000);
+          await this.sendResetEmail(entry.email, rawToken);
+          entry.attempts++;
+          entry.status = 'completed';
+          entry.sentAt = new Date();
+          entry.completedAt = new Date();
+          entry.processingOwner = undefined;
+          entry.processingUntil = undefined;
+          entry.error = undefined;
+          passwordReset.encryptedToken = undefined;
+          this.logger.log('Password reset delivery completed');
+        } catch (error) {
+          entry.attempts++;
+          entry.lastAttemptAt = new Date();
+          entry.processingOwner = undefined;
+          entry.processingUntil = undefined;
+          entry.error = 'Password reset delivery failed';
+          if (entry.attempts >= 3) {
+            entry.status = 'dead_letter';
+            this.logger.error('Password reset delivery reached retry limit');
+          } else {
+            entry.status = 'pending';
+            entry.nextAttemptAt = new Date(
+              Date.now() + 1000 * Math.pow(2, entry.attempts - 1),
+            );
+          }
         }
       }
+    } finally {
+      this.resetOutboxRunClaimed = false;
     }
   }
 
