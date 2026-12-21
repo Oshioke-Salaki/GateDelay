@@ -15,6 +15,8 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
     error ZeroAddress();
     error MarketNotRegistered();
     error NoEligiblePositions();
+    error InvalidBatchSize();
+    error InvalidCursor();
 
     // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -60,11 +62,20 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
         uint256 feeAmount,
         uint256 netAmount
     );
+    event CompoundBatchProcessed(
+        uint256 indexed cursor,
+        uint256 scanned,
+        uint256 compoundsExecuted,
+        uint256 compoundsFailed,
+        uint256 nextCursor,
+        bool exhausted
+    );
     event PerformanceUpdated(uint256 totalCompounds, uint256 totalYield, uint256 totalFees);
     event TriggerUpdated(uint256 indexed positionId, uint256 yieldThreshold);
 
     // ── Constants ──────────────────────────────────────────────────────────────
     uint256 public constant MIN_YIELD_THRESHOLD = 1e18; // Minimum yield to trigger compound
+    uint256 public constant MAX_COMPOUND_BATCH = 50; // Maximum registry positions scanned per batch
 
     // ── State ──────────────────────────────────────────────────────────────────
     uint256 public positionCount;
@@ -211,6 +222,8 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
      * This is the main keeper function that can be called periodically
      * @return compoundsExecuted compounds executed produced by the operation.
      * @dev Access: No caller-specific access restriction is imposed.
+     * @dev Prefer `performEligibleCompoundsBatch` for large registries: this function scans
+     *     every registered position in a single unbounded transaction.
      */
     // Each external performCompound call acquires its own reentrancy guard.
     function performAllEligibleCompounds() external returns (uint256 compoundsExecuted) {
@@ -224,6 +237,62 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
                 // Continue to next position if this one fails
             }
         }
+    }
+
+    /**
+     * @notice Perform automatic compounding for eligible positions in a bounded batch
+     * Scans at most `limit` registry positions starting at `cursor`, skipping inactive
+     * entries and isolating failing positions so one bad compound cannot revert the batch.
+     * @param cursor Position id where this batch starts scanning (pass 0 to start at the first position).
+     * @param limit Maximum number of registry positions this batch may scan.
+     * @return compoundsExecuted compounds executed produced by the operation.
+     * @return nextCursor Cursor for the next batch (`== positionCount + 1` when exhausted).
+     * @return exhausted True when the sweep reached the end of the registry.
+     * @dev Access: No caller-specific access restriction is imposed.
+     * @dev Reverts: `InvalidBatchSize` if `limit == 0 || limit > MAX_COMPOUND_BATCH` is true.
+     *     `InvalidCursor` if `cursor > positionCount + 1` is true.
+     */
+    // Each external performCompound call acquires its own reentrancy guard, so this
+    // dispatcher must stay unguarded to remain callable.
+    function performEligibleCompoundsBatch(
+        uint256 cursor,
+        uint256 limit
+    ) external returns (uint256 compoundsExecuted, uint256 nextCursor, bool exhausted) {
+        if (limit == 0 || limit > MAX_COMPOUND_BATCH) revert InvalidBatchSize();
+        if (cursor > positionCount + 1) revert InvalidCursor();
+
+        uint256 start = cursor == 0 ? 1 : cursor;
+        uint256 scanned = 0;
+        uint256 compoundsFailed = 0;
+        uint256 positionId = start;
+
+        while (scanned < limit && positionId <= positionCount) {
+            scanned++;
+            uint256 current = positionId;
+            positionId++;
+
+            AutoCompoundPosition memory pos = positions[current];
+            if (!pos.isActive) continue;
+
+            try this.performCompound(current) {
+                compoundsExecuted++;
+            } catch {
+                // Isolate the failing position and keep the batch bounded
+                compoundsFailed++;
+            }
+        }
+
+        nextCursor = positionId;
+        exhausted = positionId > positionCount;
+
+        emit CompoundBatchProcessed(
+            start,
+            scanned,
+            compoundsExecuted,
+            compoundsFailed,
+            nextCursor,
+            exhausted
+        );
     }
 
     // ── Queries ────────────────────────────────────────────────────────────────
@@ -301,6 +370,54 @@ contract AutoCompounder is Ownable, ReentrancyGuard {
                 triggerMet: pendingYield >= pos.minYieldThreshold
             });
         }
+    }
+
+    /**
+     * @notice Check triggers for a bounded page of positions (for keeper monitoring)
+     * Scans at most `limit` registry positions starting at `cursor`, reporting inactive
+     * entries with `triggerMet == false` so keepers never act on them.
+     * @param cursor Position id where this page starts scanning (pass 0 to start at the first position).
+     * @param limit Maximum number of registry positions this page may scan.
+     * @return triggers triggers produced by the operation.
+     * @return nextCursor Cursor for the next page (`== positionCount + 1` when exhausted).
+     * @return exhausted True when the page reached the end of the registry.
+     * @dev Access: No caller-specific access restriction is imposed.
+     * @dev Reverts: `InvalidBatchSize` if `limit == 0 || limit > MAX_COMPOUND_BATCH` is true.
+     *     `InvalidCursor` if `cursor > positionCount + 1` is true.
+     */
+    function checkTriggersBatch(
+        uint256 cursor,
+        uint256 limit
+    ) external view returns (CompoundTrigger[] memory triggers, uint256 nextCursor, bool exhausted) {
+        if (limit == 0 || limit > MAX_COMPOUND_BATCH) revert InvalidBatchSize();
+        if (cursor > positionCount + 1) revert InvalidCursor();
+
+        uint256 start = cursor == 0 ? 1 : cursor;
+        if (positionCount == 0) {
+            triggers = new CompoundTrigger[](0);
+            return (triggers, 1, true);
+        }
+
+        uint256 remaining = positionCount - start + 1;
+        uint256 count = remaining > limit ? limit : remaining;
+
+        triggers = new CompoundTrigger[](count);
+        for (uint256 i = 0; i < count; i++) {
+            uint256 positionId = start + i;
+            AutoCompoundPosition memory pos = positions[positionId];
+            uint256 pendingYield = pos.isActive
+                ? marketCompound.getPendingYield(pos.marketId, pos.user)
+                : 0;
+
+            triggers[i] = CompoundTrigger({
+                positionId: positionId,
+                yieldThreshold: pos.minYieldThreshold,
+                triggerMet: pos.isActive && pendingYield >= pos.minYieldThreshold
+            });
+        }
+
+        nextCursor = start + count;
+        exhausted = nextCursor > positionCount;
     }
 
     /**
