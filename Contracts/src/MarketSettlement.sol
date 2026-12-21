@@ -14,6 +14,8 @@ contract MarketSettlement {
     // -------------------------------------------------------------------------
     error MarketNotResolved();
     error AlreadySettled();
+    error SettlementAlreadyInitialized();
+    error SettlementNotInitialized();
     error InvalidSettlementAmount();
     error SettlementNotComplete();
     error ZeroAddress();
@@ -23,7 +25,7 @@ contract MarketSettlement {
     // -------------------------------------------------------------------------
     // Types
     // -------------------------------------------------------------------------
-    enum SettlementStatus { PENDING, PARTIAL, COMPLETE, FAILED }
+    enum SettlementStatus { PENDING, PARTIAL, COMPLETE, FAILED, INITIALIZED }
 
     struct Settlement {
         uint256 totalAmount;
@@ -116,13 +118,19 @@ contract MarketSettlement {
     /// @dev Access: No caller-specific access restriction is imposed.
     /// @dev Reverts: `MarketNotResolved` if `status != MarketFactory.MarketStatus.RESOLVED` is true.
     ///     `AlreadySettled` if `_settlements[market].status == SettlementStatus.COMPLETE` is true.
+    ///     `SettlementAlreadyInitialized` if `_settlements[market].status == SettlementStatus.PARTIAL` is true.
+    ///     `InvalidSettlementAmount` if `_settlements[market].distributedAmount > totalAmount` is true.
     function initiateSettlement(address market, address pool) external {
+        Settlement storage settlement = _settlements[market];
+
         // Check market is resolved
         MarketFactory.MarketStatus status = resolution.getMarketStatus(market);
         if (status != MarketFactory.MarketStatus.RESOLVED) revert MarketNotResolved();
 
         // Check not already settled
-        if (_settlements[market].status == SettlementStatus.COMPLETE) revert AlreadySettled();
+        if (settlement.status == SettlementStatus.COMPLETE) revert AlreadySettled();
+        // Partially distributed settlements must never be re-initialized
+        if (settlement.status == SettlementStatus.PARTIAL) revert SettlementAlreadyInitialized();
 
         if (!marketFactory.isRegisteredMarket(market)) revert UnregisteredMarket();
         address registeredPool = resolution.getPool(market);
@@ -139,14 +147,25 @@ contract MarketSettlement {
         // Get total collateral available for distribution
         uint256 totalAmount = registeredLiquidityPool.totalLiquidity();
 
-        _settlements[market] = Settlement({
-            totalAmount: totalAmount,
-            distributedAmount: 0,
-            remainingAmount: totalAmount,
-            status: SettlementStatus.PENDING,
-            settledAt: block.timestamp,
-            participantCount: 0
-        });
+        if (
+            settlement.status == SettlementStatus.INITIALIZED ||
+            settlement.status == SettlementStatus.FAILED
+        ) {
+            // Retry of an already initialized settlement: refresh the totals
+            // derived from the pool while preserving distribution progress.
+            if (settlement.distributedAmount > totalAmount) revert InvalidSettlementAmount();
+            settlement.totalAmount = totalAmount;
+            settlement.remainingAmount = totalAmount - settlement.distributedAmount;
+            settlement.status = SettlementStatus.INITIALIZED;
+            settlement.settledAt = block.timestamp;
+        } else {
+            settlement.totalAmount = totalAmount;
+            settlement.distributedAmount = 0;
+            settlement.remainingAmount = totalAmount;
+            settlement.status = SettlementStatus.INITIALIZED;
+            settlement.settledAt = block.timestamp;
+            settlement.participantCount = 0;
+        }
 
         emit SettlementInitiated(market, totalAmount, block.timestamp);
     }
@@ -156,7 +175,9 @@ contract MarketSettlement {
     /// @param user User address affected by this operation.
     /// @param amount Amount to process, in the relevant token units.
     /// @dev Access: No caller-specific access restriction is imposed.
-    /// @dev Reverts: `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
+    /// @dev Reverts: `SettlementNotInitialized` if `settlement.status == SettlementStatus.PENDING ||
+    ///     settlement.status == SettlementStatus.FAILED` is true.
+    ///     `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
     ///     `InvalidSettlementAmount` if `amount > settlement.remainingAmount` is true.
     function processPayout(
         address market,
@@ -164,7 +185,11 @@ contract MarketSettlement {
         uint256 amount
     ) external {
         Settlement storage settlement = _settlements[market];
-        
+
+        if (
+            settlement.status == SettlementStatus.PENDING ||
+            settlement.status == SettlementStatus.FAILED
+        ) revert SettlementNotInitialized();
         if (settlement.status == SettlementStatus.COMPLETE) revert AlreadySettled();
         if (amount > settlement.remainingAmount) revert InvalidSettlementAmount();
         SettlementStatus oldStatus = settlement.status;
@@ -212,7 +237,9 @@ contract MarketSettlement {
     /// @param users Address associated with users.
     /// @param amounts Numeric amounts used by this operation.
     /// @dev Access: No caller-specific access restriction is imposed.
-    /// @dev Reverts: `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
+    /// @dev Reverts: `SettlementNotInitialized` if `settlement.status == SettlementStatus.PENDING ||
+    ///     settlement.status == SettlementStatus.FAILED` is true.
+    ///     `AlreadySettled` if `settlement.status == SettlementStatus.COMPLETE` is true.
     ///     `InvalidSettlementAmount` if `totalBatchAmount > settlement.remainingAmount` is true.
     ///     "Array length mismatch" if `users.length == amounts.length` is false.
     function processBatchPayouts(
@@ -223,6 +250,10 @@ contract MarketSettlement {
         require(users.length == amounts.length, "Array length mismatch");
 
         Settlement storage settlement = _settlements[market];
+        if (
+            settlement.status == SettlementStatus.PENDING ||
+            settlement.status == SettlementStatus.FAILED
+        ) revert SettlementNotInitialized();
         if (settlement.status == SettlementStatus.COMPLETE) revert AlreadySettled();
         SettlementStatus oldStatus = settlement.status;
         uint256 oldDistributedAmount = settlement.distributedAmount;
@@ -300,6 +331,16 @@ contract MarketSettlement {
     /// @dev Access: No caller-specific access restriction is imposed.
     function isSettlementComplete(address market) external view returns (bool) {
         return _settlements[market].status == SettlementStatus.COMPLETE;
+    }
+
+    /// @notice Check if settlement has been initialized
+    /// @param market Market address associated with this operation.
+    /// @return True when the requested condition is met.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function isSettlementInitialized(address market) external view returns (bool) {
+        return
+            _settlements[market].status != SettlementStatus.PENDING &&
+            _settlements[market].status != SettlementStatus.FAILED;
     }
 
     /// @notice Get settlement status
