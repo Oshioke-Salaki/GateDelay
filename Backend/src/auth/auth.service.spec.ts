@@ -343,6 +343,77 @@ describe('AuthService abuse paths', () => {
     expect([...outbox.values()][0].status).toBe('completed');
   });
 
+  it('prevents overlapping outbox runs from delivering the same message twice', async () => {
+    await service.register({
+      email: 'overlap@gatedelay.com',
+      password: validPassword,
+    });
+    await service.forgotPassword({ email: 'overlap@gatedelay.com' });
+
+    let resolveSend: (() => void) | undefined;
+    sendMail.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+
+    const first = (service as any).processResetOutbox();
+    const second = (service as any).processResetOutbox();
+    resolveSend?.();
+    await Promise.all([first, second]);
+
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    const outbox = (service as any).resetOutbox as Map<string, any>;
+    expect([...outbox.values()][0].status).toBe('completed');
+    expect([...outbox.values()][0].processingOwner).toBeUndefined();
+  });
+
+  it('skips entries leased by another worker and reclaims only expired leases', async () => {
+    await service.register({
+      email: 'lease@gatedelay.com',
+      password: validPassword,
+    });
+    await service.forgotPassword({ email: 'lease@gatedelay.com' });
+    const outbox = (service as any).resetOutbox as Map<string, any>;
+    const entry = [...outbox.values()][0];
+
+    entry.status = 'processing';
+    entry.processingOwner = 'other-worker';
+    entry.processingUntil = new Date(Date.now() + 60_000);
+
+    await (service as any).processResetOutbox();
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(entry.status).toBe('processing');
+    expect(entry.processingOwner).toBe('other-worker');
+
+    entry.processingUntil = new Date(Date.now() - 1_000);
+
+    await (service as any).processResetOutbox();
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(entry.status).toBe('completed');
+    expect(entry.processingOwner).toBeUndefined();
+    expect(entry.processingUntil).toBeUndefined();
+  });
+
+  it('releases the delivery lease when a delivery attempt fails', async () => {
+    await service.register({
+      email: 'failease@gatedelay.com',
+      password: validPassword,
+    });
+    await service.forgotPassword({ email: 'failease@gatedelay.com' });
+    sendMail.mockRejectedValueOnce(new Error('smtp down'));
+
+    await (service as any).processResetOutbox();
+
+    const outbox = (service as any).resetOutbox as Map<string, any>;
+    const entry = [...outbox.values()][0];
+    expect(entry.status).toBe('pending');
+    expect(entry.attempts).toBe(1);
+    expect(entry.processingOwner).toBeUndefined();
+    expect(entry.processingUntil).toBeUndefined();
+  });
+
   it('JwtStrategy validate method throws UnauthorizedException when sub is missing', async () => {
     const mockConfig = {
       get: jest.fn(() => 'jwtsecret'),

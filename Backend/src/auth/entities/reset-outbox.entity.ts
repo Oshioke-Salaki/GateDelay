@@ -8,6 +8,7 @@ export interface ResetOutboxEntry {
   lastAttemptAt?: Date;
   nextAttemptAt?: Date;
   processingUntil?: Date;
+  processingOwner?: string;
   sentAt?: Date;
   completedAt?: Date;
   status:
