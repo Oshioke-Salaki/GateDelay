@@ -195,6 +195,13 @@ contract MarketFactory {
         else positionToken.revokeBurner(actor);
     }
 
+    /// @notice Manage a market's scoped burn privileges without touching mint permissions.
+    function setMarketBurnerPermission(address market, bool enabled) external {
+        if (msg.sender != governance) revert NotGovernance();
+        if (enabled) positionToken.authoriseMarketBurner(market);
+        else positionToken.revokeMarketBurner(market);
+    }
+
     /// @notice Configure the Resolution contract used for market lifecycle updates.
     function setResolution(address _resolution) external {
         if (msg.sender != governance) revert NotGovernance();
@@ -506,6 +513,9 @@ contract MarketFactory {
 
         _marketList.push(market);
         positionToken.authorise(market);
+        // Scoped burn authority: the market may burn holders' tokens for its own
+        // position ids (redemptions and position exits) but nothing else.
+        positionToken.authoriseMarketBurner(market);
 
         emit MarketCreated(market, msg.sender, collateralToken, resolutionDeadline);
     }

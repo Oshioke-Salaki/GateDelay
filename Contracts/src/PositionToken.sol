@@ -54,6 +54,8 @@ contract PositionToken {
     event BurnerRevoked(address indexed burner);
     event GlobalSettlementRevoked(address indexed settlement);
     event GlobalSettlementAuthorised(address indexed settlement);
+    event MarketBurnerAuthorised(address indexed market, address indexed burner);
+    event MarketBurnerRevoked(address indexed market);
 
     // -------------------------------------------------------------------------
     // Storage
@@ -72,8 +74,13 @@ contract PositionToken {
     /// @dev Authorised minters: minter => market namespace it may mint for
     mapping(address => address) private _authorisedMinters;
 
-    /// @dev Authorised burners (e.g. resolution/settlement contracts)
-    mapping(address => bool) private _authorisedBurners;
+    /// @dev Market-scoped burners: burner => market namespace it may burn for
+    ///      (`address(0)` means no scoped burn permission).
+    mapping(address => address) private _authorisedBurners;
+
+    /// @dev Global burners permitted to burn position ids across all markets
+    ///      (e.g. resolution or settlement contracts operating market-wide).
+    mapping(address => bool) private _globalBurners;
 
     /// @dev Global settlement actors permitted to mint across all markets
     mapping(address => bool) private _globalSettlement;
@@ -105,6 +112,25 @@ contract PositionToken {
         return (uint256(uint160(market)) << 2) | 1;
     }
 
+    /// @notice Recovers the market encoded in a position token id.
+    /// @param id Position token id produced by `yesId` or `noId`.
+    /// @return market The market address encoded in the id's high bits.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Reverts: `InvalidTokenId` when the id is outside the canonical namespace
+    ///     (zero market, market bits above 160, or reserved low-bit combinations).
+    function marketOf(uint256 id) external pure returns (address market) {
+        return _marketOf(id);
+    }
+
+    /// @notice Recovers the outcome encoded in a position token id.
+    /// @param id Position token id produced by `yesId` or `noId`.
+    /// @return outcome 0 for the YES position and 1 for the NO position.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    /// @dev Reverts: `InvalidTokenId` when the id is outside the canonical namespace.
+    function outcomeOf(uint256 id) external pure returns (uint256 outcome) {
+        return _outcomeOf(id);
+    }
+
     // -------------------------------------------------------------------------
     // Factory-only authorisation
     // -------------------------------------------------------------------------
@@ -133,8 +159,8 @@ contract PositionToken {
         emit MinterAuthorised(minter, market);
     }
 
-    /// @notice Authorise an address (e.g. Resolution contract) to burn tokens.
-    ///         Only callable by the factory. Grants burn permission only.
+    /// @notice Authorise an address (e.g. a Resolution contract) to burn tokens for any
+    ///         market. Only callable by the factory. Grants burn permission only.
     /// @param burner Address associated with burner.
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
     /// @dev Reverts: `NotFactory` if `msg.sender != factory` is true. `ZeroAddress` if `burner` is
@@ -142,8 +168,21 @@ contract PositionToken {
     function authoriseBurner(address burner) external {
         if (msg.sender != factory) revert NotFactory();
         if (burner == address(0)) revert ZeroAddress();
-        _authorisedBurners[burner] = true;
+        _globalBurners[burner] = true;
         emit BurnerAuthorised(burner);
+    }
+
+    /// @notice Authorise a market to burn holders' position tokens within its own
+    ///         market namespace only. Only callable by the factory.
+    /// @param market Market whose token ids the market contract may burn.
+    /// @dev Access: Caller permissions are checked against the sender or assigned roles.
+    /// @dev Reverts: `NotFactory` if `msg.sender != factory` is true. `ZeroAddress` if `market` is
+    ///     the zero address.
+    function authoriseMarketBurner(address market) external {
+        if (msg.sender != factory) revert NotFactory();
+        if (market == address(0)) revert ZeroAddress();
+        _authorisedBurners[market] = market;
+        emit MarketBurnerAuthorised(market, market);
     }
 
     /// @notice Authorise a global settlement actor permitted to mint across all markets.
@@ -172,12 +211,23 @@ contract PositionToken {
         emit MinterRevoked(minter, market);
     }
 
-    /// @notice Revoke third-party burning; holders and other approved settlement actors retain their rights.
+    /// @notice Revoke third-party burning entirely; holders and other approved settlement actors
+    ///         retain their rights.
     function revokeBurner(address burner) external {
         if (msg.sender != factory) revert NotFactory();
         if (burner == address(0)) revert ZeroAddress();
+        delete _globalBurners[burner];
         delete _authorisedBurners[burner];
         emit BurnerRevoked(burner);
+    }
+
+    /// @notice Revoke a market's scoped burn authority. Balances and mint permissions are
+    ///         unaffected; burning of that market's ids from the market contract is disabled.
+    function revokeMarketBurner(address market) external {
+        if (msg.sender != factory) revert NotFactory();
+        if (market == address(0)) revert ZeroAddress();
+        delete _authorisedBurners[market];
+        emit MarketBurnerRevoked(market);
     }
 
     /// @notice Revoke global minting. Any separately granted namespace permission remains valid.
@@ -201,12 +251,21 @@ contract PositionToken {
         return _globalSettlement[minter] || _authorisedMinters[minter] == market;
     }
 
-    /// @notice Reports whether `burner` holds burn permission.
+    /// @notice Reports whether `burner` holds burn permission for any market namespace.
     /// @param burner Address to query.
-    /// @return True when the address is an authorised burner.
+    /// @return True when the address holds scoped or global burn permission.
     /// @dev Access: No caller-specific access restriction is imposed.
     function isAuthorisedBurner(address burner) external view returns (bool) {
-        return _authorisedBurners[burner];
+        return _globalBurners[burner] || _authorisedBurners[burner] != address(0);
+    }
+
+    /// @notice Reports whether `burner` may burn position ids of `market`.
+    /// @param burner Address to query.
+    /// @param market Market namespace to query.
+    /// @return True when the address is a global burner or scoped to `market`.
+    /// @dev Access: No caller-specific access restriction is imposed.
+    function isAuthorisedBurnerFor(address burner, address market) external view returns (bool) {
+        return _globalBurners[burner] || _authorisedBurners[burner] == market;
     }
 
     /// @notice Reports whether `settlement` holds global mint permission.
@@ -368,10 +427,11 @@ contract PositionToken {
     /// @param id Numeric id used by this operation.
     /// @param amount Amount to process, in the relevant token units.
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
-    /// @dev Reverts: `UnauthorisedMinter` if `msg.sender != from && !_authorisedMinters[msg.sender]`
-    ///     is true. `InsufficientBalance` if `_balances[from][id] < amount` is true.
+    /// @dev Reverts: `UnauthorisedBurner` if `msg.sender != from` and the caller holds neither
+    ///     a global burn grant nor a burn grant scoped to the id's market namespace.
+    ///     `InsufficientBalance` if `_balances[from][id] < amount` is true.
     function burn(address from, uint256 id, uint256 amount) external {
-        if (msg.sender != from && !_authorisedBurners[msg.sender]) revert UnauthorisedBurner();
+        if (msg.sender != from) _requireBurnPermission(msg.sender, id);
         _burn(from, id, amount);
         emit TransferSingle(msg.sender, from, address(0), id, amount);
     }
@@ -381,11 +441,16 @@ contract PositionToken {
     /// @param ids Numeric ids used by this operation.
     /// @param amounts Numeric amounts used by this operation.
     /// @dev Access: Caller permissions are checked against the sender or assigned roles.
-    /// @dev Reverts: `UnauthorisedBurner` if `msg.sender != from && !_authorisedBurners[msg.sender]`
-    ///     is true. `ArrayLengthMismatch` if `ids.length != amounts.length` is true.
+    /// @dev Reverts: `UnauthorisedBurner` if `msg.sender != from` and the caller holds neither
+    ///     a global burn grant nor a burn grant scoped to each id's market namespace.
+    ///     `ArrayLengthMismatch` if `ids.length != amounts.length` is true.
     ///     `InsufficientBalance` if a balance is too low.
     function burnBatch(address from, uint256[] calldata ids, uint256[] calldata amounts) external {
-        if (msg.sender != from && !_authorisedBurners[msg.sender]) revert UnauthorisedBurner();
+        if (msg.sender != from) {
+            for (uint256 i = 0; i < ids.length; i++) {
+                _requireBurnPermission(msg.sender, ids[i]);
+            }
+        }
         if (ids.length != amounts.length) revert ArrayLengthMismatch();
         for (uint256 i = 0; i < ids.length; i++) {
             _burn(from, ids[i], amounts[i]);
@@ -401,6 +466,20 @@ contract PositionToken {
         uint256 market = id >> 2;
         if (market == 0 || market > type(uint160).max || (id & 3) > 1) revert InvalidTokenId();
         return address(uint160(market));
+    }
+
+    /// @dev Returns the outcome encoded in the two lowest bits of a position id.
+    function _outcomeOf(uint256 id) internal pure returns (uint256) {
+        uint256 market = id >> 2;
+        if (market == 0 || market > type(uint160).max || (id & 3) > 1) revert InvalidTokenId();
+        return id & 1;
+    }
+
+    /// @dev Enforces that `burner` may burn `id` (its own market namespace or a global grant).
+    function _requireBurnPermission(address burner, uint256 id) internal view {
+        if (_globalBurners[burner]) return;
+        address namespace = _authorisedBurners[burner];
+        if (namespace == address(0) || namespace != _marketOf(id)) revert UnauthorisedBurner();
     }
 
     /// @dev Enforces that `minter` may mint `id` (its own market namespace or global settlement).

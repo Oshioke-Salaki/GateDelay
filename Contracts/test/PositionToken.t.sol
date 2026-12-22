@@ -16,6 +16,16 @@ contract MockFactory {
         token.authorise(market);
         token.authoriseBurner(market);
     }
+
+    /// @dev Grants mint plus market-scoped (non-global) burn authority.
+    function authoriseScopedBurner(address market) external {
+        token.authorise(market);
+        token.authoriseMarketBurner(market);
+    }
+
+    function revokeMarketBurner(address market) external {
+        token.revokeMarketBurner(market);
+    }
 }
 
 /// @dev ERC1155 receiver so test contract can hold tokens
@@ -133,6 +143,101 @@ event TransferBatch(
     function test_noId_encoding() public {
         address m = address(0xDEAD);
         assertEq(token.noId(m), (uint256(uint160(m)) << 2) | 1);
+    }
+
+    // --- marketOf / outcomeOf decoding round-trips (#1387) ---
+
+    function test_marketOf_recoversMarketFromYesAndNoIds() public {
+        address m1 = address(0x1);
+        address m2 = address(0xDEAD);
+        address m3 = address(uint160(type(uint160).max));
+        assertEq(token.marketOf(token.yesId(m1)), m1);
+        assertEq(token.marketOf(token.noId(m1)), m1);
+        assertEq(token.marketOf(token.yesId(m2)), m2);
+        assertEq(token.marketOf(token.noId(m2)), m2);
+        assertEq(token.marketOf(token.yesId(m3)), m3);
+        assertEq(token.marketOf(token.noId(m3)), m3);
+    }
+
+    function test_outcomeOf_recoversOutcomeBitFromYesAndNoIds() public {
+        address m = address(0xDEAD);
+        assertEq(token.outcomeOf(token.yesId(m)), 0);
+        assertEq(token.outcomeOf(token.noId(m)), 1);
+    }
+
+    function test_decode_revertsForZeroOrOversizedMarketBits() public {
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.marketOf(0);
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.outcomeOf(0);
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.marketOf(type(uint256).max);
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.outcomeOf(type(uint256).max);
+    }
+
+    function test_decode_revertsWhenYesIdUsesReservedLowBits() public {
+        address m = address(0xDEAD);
+        uint256 badId = token.yesId(m) | 2;
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.marketOf(badId);
+    }
+
+    function test_decode_revertsWhenNoIdUsesReservedLowBits() public {
+        address m = address(0xDEAD);
+        uint256 badId = token.noId(m) | 2;
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.outcomeOf(badId);
+    }
+
+    function test_decode_revertsWhenIdUsesAllReservedLowBits() public {
+        address m = address(0xDEAD);
+        uint256 badId = token.noId(m) | 3;
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        token.marketOf(badId);
+    }
+
+    function test_mintRejectsIdsOutsideTheMintersNamespace() public {
+        uint256 foreignId = token.yesId(address(0xDEAD));
+        vm.expectRevert(PositionToken.InvalidTokenId.selector);
+        market.mint(alice, foreignId, 1);
+    }
+
+    // --- Market-scoped burn authority (#1389) ---
+
+    function test_marketScopedBurner_burnsOwnNamespaceButNotForeignIds() public {
+        MockMarket scoped = new MockMarket(token);
+        factory.authoriseScopedBurner(address(scoped));
+
+        uint256 ownId = token.yesId(address(scoped));
+        scoped.mint(alice, ownId, 10);
+        scoped.burn(alice, ownId, 4);
+        assertEq(token.balanceOf(alice, ownId), 6);
+
+        uint256 foreignId = token.yesId(address(market));
+        market.mint(alice, foreignId, 10);
+        vm.expectRevert(PositionToken.UnauthorisedBurner.selector);
+        scoped.burn(alice, foreignId, 1);
+        assertEq(token.balanceOf(alice, foreignId), 10);
+    }
+
+    function test_revokeMarketBurner_disablesScopedBurningOnly() public {
+        MockMarket scoped = new MockMarket(token);
+        factory.authoriseScopedBurner(address(scoped));
+
+        uint256 ownId = token.noId(address(scoped));
+        scoped.mint(alice, ownId, 10);
+
+        factory.revokeMarketBurner(address(scoped));
+        assertFalse(token.isAuthorisedBurner(address(scoped)));
+
+        vm.expectRevert(PositionToken.UnauthorisedBurner.selector);
+        scoped.burn(alice, ownId, 1);
+        assertEq(token.balanceOf(alice, ownId), 10);
+
+        // Mint authority is independent of the scoped burn grant.
+        scoped.mint(alice, ownId, 5);
+        assertEq(token.balanceOf(alice, ownId), 15);
     }
 
     // --- Mint ---
