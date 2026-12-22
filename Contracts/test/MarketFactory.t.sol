@@ -109,6 +109,32 @@ contract MarketFactoryTest is Test {
         assertTrue(positionToken.isAuthorised(market));
     }
 
+    // --- #1389: deployment provisions scoped burn authority ---
+
+    function test_createMarket_provisionsScopedBurnAuthorityPerMarket() public {
+        address marketA = factory.createMarket(validToken, block.timestamp + 1 days, 1 ether, "ipfs://a");
+        address marketB = factory.createMarket(validToken, block.timestamp + 1 days, 1 ether, "ipfs://b");
+
+        assertTrue(positionToken.isAuthorisedBurner(marketA), "market A must hold burn permission");
+        assertTrue(positionToken.isAuthorisedBurner(marketB), "market B must hold burn permission");
+        assertTrue(positionToken.isAuthorisedBurnerFor(marketA, marketA), "burn scoped to own namespace");
+        assertTrue(positionToken.isAuthorisedBurnerFor(marketB, marketB), "burn scoped to own namespace");
+        assertFalse(
+            positionToken.isAuthorisedBurnerFor(marketA, marketB), "market A must not burn market B ids"
+        );
+        assertFalse(
+            positionToken.isAuthorisedBurnerFor(marketB, marketA), "market B must not burn market A ids"
+        );
+    }
+
+    function test_createMarket_positionIdsDecodeToTheirOwnMarket() public {
+        address market = factory.createMarket(validToken, block.timestamp + 1 days, 1 ether, "ipfs://meta");
+        assertEq(positionToken.marketOf(positionToken.yesId(market)), market);
+        assertEq(positionToken.marketOf(positionToken.noId(market)), market);
+        assertEq(positionToken.outcomeOf(positionToken.yesId(market)), 0);
+        assertEq(positionToken.outcomeOf(positionToken.noId(market)), 1);
+    }
+
     // --- Registry: getCreator returns caller (Req 1.7, 1.9) ---
     function test_createMarket_registersCreator() public {
         vm.prank(alice);

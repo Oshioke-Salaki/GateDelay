@@ -53,6 +53,8 @@ contract PredictionMarket {
     error OnlyMarketMaker();
     error SlippageExceeded();
     error TransferFailed();
+    error InsufficientShares();
+    error NoWithdrawableLiquidity();
 
     // -------------------------------------------------------------------------
     // Types
@@ -86,6 +88,8 @@ contract PredictionMarket {
         address indexed market, address indexed marketMaker, uint256 indexed canonicalMarketId
     );
     event LiquidityAdded(address indexed provider, uint256 amount);
+    event LiquiditySharesMinted(address indexed provider, uint256 amount, uint256 shares, uint256 totalShares);
+    event LiquidityWithdrawn(address indexed provider, uint256 shares, uint256 amount);
     event SharesMinted(address indexed user, uint256 outcome, uint256 shares);
     event SharesBurned(address indexed user, uint256 outcome, uint256 shares);
     event CanonicalTradeExecuted(
@@ -121,8 +125,11 @@ contract PredictionMarket {
     /// @notice True once bound by `factory` to its canonical `MarketMaker` market.
     bool public canonicalBound;
 
-    // Legacy user positions (used only when `canonicalBound == false`): user => outcome => shares
-    mapping(address => mapping(uint256 => uint256)) public userPositions;
+    /// @notice Total liquidity-provider shares outstanding (legacy markets).
+    uint256 public totalLiquidityShares;
+
+    /// @notice Liquidity-provider entitlements: provider => shares (legacy markets).
+    mapping(address => uint256) public liquidityShares;
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -203,8 +210,57 @@ contract PredictionMarket {
             IMarketMakerAdapter(marketMaker).fundMarket(canonicalMarketId, amount);
         }
 
+        uint256 sharesMinted = (totalLiquidityShares == 0 || totalLiquidity == 0)
+            ? amount
+            : (amount * totalLiquidityShares) / totalLiquidity;
+        if (sharesMinted == 0) revert ZeroAmount();
+
+        liquidityShares[msg.sender] += sharesMinted;
+        totalLiquidityShares += sharesMinted;
         totalLiquidity += amount;
+
         emit LiquidityAdded(msg.sender, amount);
+        emit LiquiditySharesMinted(msg.sender, amount, sharesMinted, totalLiquidityShares);
+    }
+
+    /// @notice Withdraw collateral behind redeemed liquidity-provider shares.
+    /// @param shares Number of liquidity-provider shares to burn.
+    /// @dev Withdrawals are bounded by outstanding market liabilities: the collateral
+    ///      reserved to honour redemption of outstanding position tokens cannot be
+    ///      withdrawn while those liabilities exist. Canonical LMSR markets route
+    ///      liquidity through `MarketMaker` and do not support this legacy path.
+    function withdrawLiquidity(uint256 shares) external {
+        if (canonicalBound) revert CanonicalMarketUsesMarketMaker();
+        if (state != MarketState.OPEN && state != MarketState.RESOLVED) revert InvalidMarketState();
+        if (shares == 0) revert ZeroAmount();
+        if (liquidityShares[msg.sender] < shares) revert InsufficientShares();
+
+        uint256 amount = (withdrawableLiquidity() * shares) / totalLiquidityShares;
+        if (amount == 0) revert NoWithdrawableLiquidity();
+
+        liquidityShares[msg.sender] -= shares;
+        totalLiquidityShares -= shares;
+        totalLiquidity -= amount;
+
+        IERC20(collateralToken).safeTransfer(msg.sender, amount);
+
+        emit LiquidityWithdrawn(msg.sender, shares, amount);
+    }
+
+    /// @notice Collateral not reserved for outstanding position-token liabilities.
+    /// @return Unreserved collateral available to liquidity providers.
+    function withdrawableLiquidity() public view returns (uint256) {
+        PositionToken token = PositionToken(positionToken);
+        uint256 yesSupply = token.totalSupply(token.yesId(address(this)));
+        uint256 noSupply = token.totalSupply(token.noId(address(this)));
+        uint256 liability = yesSupply > noSupply ? yesSupply : noSupply;
+        if (totalLiquidity <= liability) return 0;
+        return totalLiquidity - liability;
+    }
+
+    /// @notice Return a provider's outstanding liquidity shares.
+    function liquiditySharesOf(address provider) external view returns (uint256) {
+        return liquidityShares[provider];
     }
 
     /// @notice Check if market meets minimum liquidity and canonical LMSR solvency.
@@ -246,12 +302,21 @@ contract PredictionMarket {
         return IMarketMakerAdapter(marketMaker).getProceedsToSell(canonicalMarketId, outcome, shares);
     }
 
-    /// @notice Return `user`'s position for `outcome` from the canonical position ledger.
+    /// @notice Return `user`'s position for `outcome` from the authoritative ledger.
+    /// @dev Canonical markets read the `MarketMaker` position ledger; legacy markets read
+    ///      the position-token balance, which stays consistent across ERC1155 transfers.
     function getPosition(address user, uint256 outcome) external view returns (uint256) {
         if (canonicalBound) {
             return IMarketMakerAdapter(marketMaker).positions(user, canonicalMarketId, outcome);
         }
-        return userPositions[user][outcome];
+        return positionBalance(user, outcome);
+    }
+
+    /// @notice Return `user`'s legacy position balance for `outcome` (1 = YES, 2 = NO),
+    ///         sourced from the ERC1155 position-token balance.
+    function positionBalance(address user, uint256 outcome) public view returns (uint256) {
+        if (outcome != 1 && outcome != 2) return 0;
+        return PositionToken(positionToken).balanceOf(user, _positionId(outcome));
     }
 
     /// @notice Return this market's isolated collateral reserve in `MarketMaker`.
@@ -328,7 +393,6 @@ contract PredictionMarket {
         totalLiquidity += collateralAmount;
 
         PositionToken(positionToken).mint(msg.sender, _positionId(outcome), shares, "");
-        userPositions[msg.sender][outcome] += shares;
 
         emit SharesMinted(msg.sender, outcome, shares);
     }
@@ -340,10 +404,9 @@ contract PredictionMarket {
         if (!hasMinLiquidity()) revert InsufficientLiquidity();
         if (outcome != 1 && outcome != 2) revert InvalidOutcome();
         if (shares == 0) revert ZeroAmount();
-        if (userPositions[msg.sender][outcome] < shares) revert InsufficientBalance();
+        if (positionBalance(msg.sender, outcome) < shares) revert InsufficientBalance();
 
         PositionToken(positionToken).burn(msg.sender, _positionId(outcome), shares);
-        userPositions[msg.sender][outcome] -= shares;
 
         emit SharesBurned(msg.sender, outcome, shares);
     }
@@ -398,11 +461,10 @@ contract PredictionMarket {
             return;
         }
 
-        uint256 shares = userPositions[msg.sender][winningOutcome];
+        uint256 shares = positionBalance(msg.sender, winningOutcome);
         if (shares == 0) revert ZeroAmount();
 
         PositionToken(positionToken).burn(msg.sender, _positionId(winningOutcome), shares);
-        userPositions[msg.sender][winningOutcome] = 0;
 
         IERC20(collateralToken).safeTransfer(msg.sender, shares);
     }
@@ -435,7 +497,10 @@ contract PredictionMarket {
     // Internal helpers
     // -------------------------------------------------------------------------
     function _positionId(uint256 outcome) internal view returns (uint256) {
-        return (uint256(uint160(address(this))) << 1) | outcome;
+        // Canonical encoding owned by PositionToken: market << 2 | outcome bit.
+        // outcome: 1 = YES, 2 = NO.
+        PositionToken token = PositionToken(positionToken);
+        return outcome == 1 ? token.yesId(address(this)) : token.noId(address(this));
     }
 
     // -------------------------------------------------------------------------
