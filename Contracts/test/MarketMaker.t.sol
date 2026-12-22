@@ -125,6 +125,36 @@ contract MarketMakerTest is Test {
         mm.buy(marketId, 0, 0);
     }
 
+    // ── Buy-quote validation (#1378) ─────────────────────────────────────────
+    function testGetCostToBuyInvalidMarketReverts() public {
+        vm.expectRevert(MarketMaker.InvalidMarket.selector);
+        mm.getCostToBuy(marketId + 1, 0, WAD);
+    }
+
+    function testGetCostToBuyInvalidOutcomeReverts() public {
+        vm.expectRevert(MarketMaker.InvalidOutcome.selector);
+        mm.getCostToBuy(marketId, 2, WAD);
+    }
+
+    function testGetCostToBuyResolvedMarketReverts() public {
+        vm.warp(resolutionTime);
+        _approveAndResolve(marketId, 0);
+        vm.expectRevert(MarketMaker.MarketAlreadyResolved.selector);
+        mm.getCostToBuy(marketId, 0, WAD);
+    }
+
+    function testGetCostToBuyPausedMarketReverts() public {
+        mm.setMarketPaused(marketId, true);
+        vm.expectRevert(MarketMaker.MarketPaused.selector);
+        mm.getCostToBuy(marketId, 0, WAD);
+    }
+
+    function testGetCostToBuyAfterTradingClosedReverts() public {
+        vm.warp(resolutionTime);
+        vm.expectRevert(MarketMaker.TradingClosed.selector);
+        mm.getCostToBuy(marketId, 0, WAD);
+    }
+
     // ── Sell ──────────────────────────────────────────────────────────────────
     function testSell() public {
         uint256 shares = 10 * WAD;

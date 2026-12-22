@@ -696,10 +696,20 @@ contract MarketMaker {
     }
 
     /// @notice Cost to buy `shares` of `outcome` in market `marketId`.
+    /// @dev Mirrors `_buy` lifecycle validation so a quote is never returned
+    ///      for a market state in which the corresponding buy would revert:
+    ///      `InvalidMarket`, `MarketAlreadyResolved`, `InvalidOutcome`,
+    ///      `MarketPaused`, then `TradingClosed`. Views remain available
+    ///      while trading is globally halted (see halt policy above), so
+    ///      `TradingIsHalted` is intentionally not checked here.
     function getCostToBuy(uint256 marketId, uint256 outcome, uint256 shares) external view returns (uint256) {
         if (marketId >= marketCount) revert InvalidMarket();
         Market storage m = markets[marketId];
+        if (m.resolved) revert MarketAlreadyResolved();
         if (outcome >= m.quantities.length) revert InvalidOutcome();
+        MarketAccountingStorage storage acc = _accounting[marketId];
+        if (acc.paused) revert MarketPaused();
+        if (block.timestamp >= acc.resolutionTime) revert TradingClosed();
         if (shares == 0) return 0;
         (uint256 costAmt,,) = _quoteTrade(m, outcome, shares, true);
         return costAmt;
