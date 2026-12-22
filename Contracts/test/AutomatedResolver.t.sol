@@ -123,6 +123,56 @@ contract AutomatedResolverTest is Test {
         assertFalse(upkeepNeeded);
     }
 
+    function test_checkUpkeep_rejectsUninitializedFeed() public {
+        vm.prank(admin);
+        resolver.registerCondition(market, block.timestamp, DATA_FEED_BTC, 50000e8, true);
+
+        vm.warp(block.timestamp + 1 hours);
+        (bool upkeepNeeded,) = resolver.checkUpkeep(abi.encode(market));
+        assertFalse(upkeepNeeded);
+    }
+
+    function test_checkUpkeep_rejectsStaleFeed() public {
+        vm.startPrank(admin);
+        resolver.registerCondition(market, block.timestamp + 1 hours, DATA_FEED_BTC, 50000e8, true);
+        resolver.updateDataFeed(DATA_FEED_BTC, 55000e8, block.timestamp);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 2 days);
+        (bool upkeepNeeded,) = resolver.checkUpkeep(abi.encode(market));
+        assertFalse(upkeepNeeded);
+    }
+
+    function test_performUpkeep_rejectsMismatchedOutcomeAndValue() public {
+        vm.startPrank(admin);
+        resolver.registerCondition(market, block.timestamp + 1 hours, DATA_FEED_BTC, 50000e8, true);
+        resolver.updateDataFeed(DATA_FEED_BTC, 55000e8);
+        vm.stopPrank();
+
+        vm.warp(block.timestamp + 2 hours);
+        (bool upkeepNeeded, bytes memory performData) =
+            resolver.checkUpkeep(abi.encode(market));
+        assertTrue(upkeepNeeded);
+
+        bytes memory mismatched = abi.encode(
+            market,
+            Resolution.Outcome.NO,
+            int256(55000e8)
+        );
+        vm.expectRevert(AutomatedResolver.InvalidResolutionData.selector);
+        resolver.performUpkeep(mismatched);
+    }
+
+    function test_manualTrigger_revertsBeforeTargetTimestamp() public {
+        vm.startPrank(admin);
+        resolver.registerCondition(market, block.timestamp + 1 days, DATA_FEED_BTC, 50000e8, true);
+        resolver.updateDataFeed(DATA_FEED_BTC, 55000e8);
+
+        vm.expectRevert(AutomatedResolver.ConditionNotMet.selector);
+        resolver.manualTrigger(market);
+        vm.stopPrank();
+    }
+
     function test_manualTrigger() public {
         vm.startPrank(admin);
         resolver.registerCondition(market, block.timestamp + 1 days, DATA_FEED_BTC, 50000e8, true);

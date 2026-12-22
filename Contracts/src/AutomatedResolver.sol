@@ -15,6 +15,12 @@ contract AutomatedResolver {
     error ConditionNotMet();
     error InvalidResolutionData();
     error ResolutionFailed();
+    error InvalidTimestamp();
+    error FutureTimestamp();
+    error SourceTimestampNotIncreasing();
+    error FeedNotInitialized();
+    error FeedStale();
+    error InvalidMaxFeedAge();
 
     // -------------------------------------------------------------------------
     // Types
@@ -43,6 +49,9 @@ contract AutomatedResolver {
     
     mapping(address => ResolutionCondition) public conditions;
     mapping(bytes32 => int256) public latestDataFeeds;
+    mapping(bytes32 => uint256) public latestDataFeedUpdatedAt;
+    mapping(bytes32 => bool) public dataFeedInitialized;
+    uint256 public maxFeedAge;
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -50,6 +59,7 @@ contract AutomatedResolver {
     constructor(address _resolution, address _admin) {
         resolution = Resolution(_resolution);
         admin = _admin;
+        maxFeedAge = 1 days;
     }
 
     // -------------------------------------------------------------------------
@@ -92,6 +102,30 @@ contract AutomatedResolver {
     function updateDataFeed(bytes32 dataFeedId, int256 value) external {
         if (msg.sender != admin) revert NotAuthorized();
         latestDataFeeds[dataFeedId] = value;
+        latestDataFeedUpdatedAt[dataFeedId] = block.timestamp;
+        dataFeedInitialized[dataFeedId] = true;
+    }
+
+    /// @notice Update a data feed with its source observation timestamp.
+    function updateDataFeed(bytes32 dataFeedId, int256 value, uint256 sourceTimestamp) external {
+        if (msg.sender != admin) revert NotAuthorized();
+        if (sourceTimestamp == 0) revert InvalidTimestamp();
+        if (sourceTimestamp > block.timestamp) revert FutureTimestamp();
+        if (
+            dataFeedInitialized[dataFeedId]
+            && sourceTimestamp <= latestDataFeedUpdatedAt[dataFeedId]
+        ) revert SourceTimestampNotIncreasing();
+
+        latestDataFeeds[dataFeedId] = value;
+        latestDataFeedUpdatedAt[dataFeedId] = sourceTimestamp;
+        dataFeedInitialized[dataFeedId] = true;
+    }
+
+    /// @notice Configure the maximum accepted source-data age.
+    function setMaxFeedAge(uint256 _maxFeedAge) external {
+        if (msg.sender != admin) revert NotAuthorized();
+        if (_maxFeedAge == 0) revert InvalidMaxFeedAge();
+        maxFeedAge = _maxFeedAge;
     }
 
     /// @notice Check if upkeep is needed (Chainlink Automation compatible)
@@ -112,6 +146,15 @@ contract AutomatedResolver {
         }
 
         if (block.timestamp < condition.targetTimestamp) {
+            return (false, "");
+        }
+
+        if (!dataFeedInitialized[condition.dataFeedId]) {
+            return (false, "");
+        }
+        if (
+            block.timestamp - latestDataFeedUpdatedAt[condition.dataFeedId] > maxFeedAge
+        ) {
             return (false, "");
         }
 
@@ -142,6 +185,11 @@ contract AutomatedResolver {
         ResolutionCondition storage condition = conditions[market];
         
         if (!condition.isActive) revert MarketAlreadyResolved();
+        if (block.timestamp < condition.targetTimestamp) revert ConditionNotMet();
+        if (!dataFeedInitialized[condition.dataFeedId]) revert FeedNotInitialized();
+        if (
+            block.timestamp - latestDataFeedUpdatedAt[condition.dataFeedId] > maxFeedAge
+        ) revert FeedStale();
         
         // Validate condition is still met
         int256 currentValue = latestDataFeeds[condition.dataFeedId];
@@ -150,6 +198,12 @@ contract AutomatedResolver {
             : currentValue < condition.threshold;
         
         if (!conditionMet) revert ConditionNotMet();
+        Resolution.Outcome derivedOutcome = condition.isGreaterThan
+            ? Resolution.Outcome.YES
+            : Resolution.Outcome.NO;
+        if (outcome != derivedOutcome || actualValue != currentValue) {
+            revert InvalidResolutionData();
+        }
 
         // Mark as inactive
         condition.isActive = false;
@@ -179,6 +233,11 @@ contract AutomatedResolver {
         
         ResolutionCondition storage condition = conditions[market];
         if (!condition.isActive) revert MarketAlreadyResolved();
+        if (block.timestamp < condition.targetTimestamp) revert ConditionNotMet();
+        if (!dataFeedInitialized[condition.dataFeedId]) revert FeedNotInitialized();
+        if (
+            block.timestamp - latestDataFeedUpdatedAt[condition.dataFeedId] > maxFeedAge
+        ) revert FeedStale();
 
         int256 currentValue = latestDataFeeds[condition.dataFeedId];
         bool conditionMet = condition.isGreaterThan 
@@ -231,5 +290,18 @@ contract AutomatedResolver {
     /// @dev Access: No caller-specific access restriction is imposed.
     function getDataFeedValue(bytes32 dataFeedId) external view returns (int256) {
         return latestDataFeeds[dataFeedId];
+    }
+
+    function getDataFeedTimestamp(bytes32 dataFeedId) external view returns (uint256) {
+        return latestDataFeedUpdatedAt[dataFeedId];
+    }
+
+    function isDataFeedInitialized(bytes32 dataFeedId) external view returns (bool) {
+        return dataFeedInitialized[dataFeedId];
+    }
+
+    function isDataFeedFresh(bytes32 dataFeedId) external view returns (bool) {
+        if (!dataFeedInitialized[dataFeedId]) return false;
+        return block.timestamp - latestDataFeedUpdatedAt[dataFeedId] <= maxFeedAge;
     }
 }

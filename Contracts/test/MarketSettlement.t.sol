@@ -268,6 +268,31 @@ contract MarketSettlementTest is Test {
         settlement.processPayout(market, address(0), 100 ether);
     }
 
+    function test_processPayout_revertsForUnauthorizedCaller() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+        settlement.initiateSettlement(market, address(pool));
+
+        vm.prank(bob);
+        vm.expectRevert(MarketSettlement.NotAuthorized.selector);
+        settlement.processPayout(market, alice, 100 ether);
+    }
+
+    function test_processPayout_acceptsAuthenticatedAllocation() public {
+        vm.warp(block.timestamp + 3 hours);
+        vm.prank(resolver);
+        resolution.resolve(market, Resolution.Outcome.YES, bytes("data"));
+        settlement.initiateSettlement(market, address(pool));
+
+        settlement.setPayoutAllocation(market, alice, 1000 ether);
+        vm.prank(alice);
+        settlement.processPayout(market, alice, 1000 ether);
+
+        assertEq(settlement.getClaimedPayout(market, alice), 1000 ether);
+        assertEq(collateral.balanceOf(alice), 1000 ether);
+    }
+
     function test_settlementComplete() public {
         vm.warp(block.timestamp + 3 hours);
         vm.prank(resolver);
