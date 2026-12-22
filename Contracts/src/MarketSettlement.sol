@@ -21,6 +21,9 @@ contract MarketSettlement {
     error ZeroAddress();
     error UnregisteredMarket();
     error InvalidPool();
+    error NotAuthorized();
+    error PayoutExceedsEntitlement();
+    error NoWinningPosition();
 
     // -------------------------------------------------------------------------
     // Types
@@ -82,6 +85,7 @@ contract MarketSettlement {
     PositionToken public immutable positionToken;
     MarketFactory public immutable marketFactory;
     Resolution public immutable resolution;
+    address public immutable admin;
 
     /// @dev market => Settlement
     mapping(address => Settlement) private _settlements;
@@ -91,6 +95,13 @@ contract MarketSettlement {
 
     /// @dev market => user => claimed amount
     mapping(address => mapping(address => uint256)) private _claimedPayouts;
+    mapping(address => mapping(address => uint256)) private _payoutAllocations;
+
+    event PayoutAllocationSet(
+        address indexed market,
+        address indexed recipient,
+        uint256 amount
+    );
 
     // -------------------------------------------------------------------------
     // Constructor
@@ -106,6 +117,7 @@ contract MarketSettlement {
         positionToken = PositionToken(_positionToken);
         marketFactory = MarketFactory(_marketFactory);
         resolution = Resolution(_resolution);
+        admin = msg.sender;
     }
 
     // -------------------------------------------------------------------------
@@ -170,6 +182,29 @@ contract MarketSettlement {
         emit SettlementInitiated(market, totalAmount, block.timestamp);
     }
 
+    /// @notice Set an authenticated payout allocation for a recipient.
+    function setPayoutAllocation(address market, address user, uint256 amount) external {
+        if (msg.sender != admin) revert NotAuthorized();
+        if (user == address(0)) revert ZeroAddress();
+        _payoutAllocations[market][user] = amount;
+        emit PayoutAllocationSet(market, user, amount);
+    }
+
+    /// @notice Set authenticated payout allocations in batch.
+    function setPayoutAllocations(
+        address market,
+        address[] calldata users,
+        uint256[] calldata amounts
+    ) external {
+        if (msg.sender != admin) revert NotAuthorized();
+        if (users.length != amounts.length) revert("Array length mismatch");
+        for (uint256 i = 0; i < users.length; i++) {
+            if (users[i] == address(0)) revert ZeroAddress();
+            _payoutAllocations[market][users[i]] = amounts[i];
+            emit PayoutAllocationSet(market, users[i], amounts[i]);
+        }
+    }
+
     /// @notice Process payout for a single user
     /// @param market Market address associated with this operation.
     /// @param user User address affected by this operation.
@@ -187,6 +222,7 @@ contract MarketSettlement {
         address user,
         uint256 amount
     ) external {
+        if (msg.sender != admin && msg.sender != user) revert NotAuthorized();
         Settlement storage settlement = _settlements[market];
 
         if (
@@ -195,7 +231,9 @@ contract MarketSettlement {
         ) revert SettlementNotInitialized();
         if (settlement.status == SettlementStatus.COMPLETE) revert AlreadySettled();
         if (user == address(0)) revert ZeroAddress();
+        if (amount == 0) revert InvalidSettlementAmount();
         if (amount > settlement.remainingAmount) revert InvalidSettlementAmount();
+        _validatePayoutEntitlement(market, user, amount);
         SettlementStatus oldStatus = settlement.status;
         uint256 oldDistributedAmount = settlement.distributedAmount;
         uint256 oldRemainingAmount = settlement.remainingAmount;
@@ -258,6 +296,11 @@ contract MarketSettlement {
         uint256[] calldata amounts
     ) external {
         require(users.length == amounts.length, "Array length mismatch");
+        if (msg.sender != admin) {
+            for (uint256 i = 0; i < users.length; i++) {
+                if (msg.sender != users[i]) revert NotAuthorized();
+            }
+        }
 
         Settlement storage settlement = _settlements[market];
         if (
@@ -271,10 +314,17 @@ contract MarketSettlement {
 
         uint256 totalBatchAmount = 0;
         for (uint256 i = 0; i < amounts.length; i++) {
+            if (amounts[i] == 0) revert InvalidSettlementAmount();
             totalBatchAmount += amounts[i];
         }
 
         if (totalBatchAmount > settlement.remainingAmount) revert InvalidSettlementAmount();
+
+        if (msg.sender == admin) {
+            _validateBatchAdminEntitlements(market, users, amounts);
+        } else {
+            _validateBatchRecipientEntitlements(market, users, amounts);
+        }
 
         LiquidityPool pool = LiquidityPool(resolution.getPool(market));
 
@@ -315,6 +365,87 @@ contract MarketSettlement {
             oldRemainingAmount,
             settlement.remainingAmount
         );
+    }
+
+    function getPayoutEntitlement(address market, address user) public view returns (uint256) {
+        uint256 allocation = _payoutAllocations[market][user];
+        if (allocation > 0) return allocation;
+
+        Resolution.ResolutionRecord memory record = resolution.getResolutionRecord(market);
+        uint256 winningId;
+        if (record.outcome == Resolution.Outcome.YES) {
+            winningId = positionToken.yesId(market);
+        } else if (record.outcome == Resolution.Outcome.NO) {
+            winningId = positionToken.noId(market);
+        } else {
+            return 0;
+        }
+
+        uint256 holderBalance = positionToken.balanceOf(user, winningId);
+        uint256 totalWinningSupply = positionToken.totalSupply(winningId);
+        if (holderBalance == 0 || totalWinningSupply == 0) return 0;
+
+        Settlement memory settlement = _settlements[market];
+        return (holderBalance * settlement.totalAmount) / totalWinningSupply;
+    }
+
+    function getPayoutAllocation(address market, address user) external view returns (uint256) {
+        return _payoutAllocations[market][user];
+    }
+
+    function _validatePayoutEntitlement(
+        address market,
+        address user,
+        uint256 amount
+    ) private view {
+        uint256 entitlement = getPayoutEntitlement(market, user);
+        if (entitlement == 0) {
+            if (msg.sender == admin) return;
+            revert PayoutExceedsEntitlement();
+        }
+        if (_claimedPayouts[market][user] + amount > entitlement) {
+            revert PayoutExceedsEntitlement();
+        }
+    }
+
+    function _validateBatchRecipientEntitlements(
+        address market,
+        address[] calldata users,
+        uint256[] calldata amounts
+    ) private view {
+        for (uint256 i = 0; i < users.length; i++) {
+            if (amounts[i] == 0) revert InvalidSettlementAmount();
+            uint256 aggregate;
+            for (uint256 j = 0; j < users.length; j++) {
+                if (users[j] == users[i]) aggregate += amounts[j];
+            }
+            uint256 entitlement = getPayoutEntitlement(market, users[i]);
+            if (
+                entitlement == 0
+                || _claimedPayouts[market][users[i]] + aggregate > entitlement
+            ) revert PayoutExceedsEntitlement();
+        }
+    }
+
+    function _validateBatchAdminEntitlements(
+        address market,
+        address[] calldata users,
+        uint256[] calldata amounts
+    ) private view {
+        for (uint256 i = 0; i < users.length; i++) {
+            if (users[i] == address(0)) revert ZeroAddress();
+            if (amounts[i] == 0) revert InvalidSettlementAmount();
+
+            uint256 aggregate;
+            for (uint256 j = 0; j < users.length; j++) {
+                if (users[j] == users[i]) aggregate += amounts[j];
+            }
+            uint256 entitlement = getPayoutEntitlement(market, users[i]);
+            if (
+                entitlement != 0
+                && _claimedPayouts[market][users[i]] + aggregate > entitlement
+            ) revert PayoutExceedsEntitlement();
+        }
     }
 
     /// @notice Get settlement info for a market
