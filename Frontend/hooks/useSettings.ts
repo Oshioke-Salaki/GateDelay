@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { settingsService, UserSettings, type PersistenceStatus } from "@/lib/settings";
-import { useWallet } from "@/hooks/useWallet";
+import { settingsService, UserSettings, type PersistenceStatus, type BrowserSettings, DEFAULT_BROWSER_SETTINGS } from "@/lib/settings";
+import { useAccount } from "@particle-network/connectkit";
 
 // ─── Venue Capabilities & Fee Policy Types ─────────────────────────────────────
 
@@ -39,11 +39,11 @@ const DEFAULT_FEE_POLICY: FeePolicy = {
 // ─── useSettings Hook ─────────────────────────────────────────────────────────
 
 export function useSettings() {
-    const { account } = useWallet();
+    const { address: account } = useAccount();
     const connectedAccount = account ?? null;
 
     const [settings, setSettings] = useState<UserSettings>(() =>
-        settingsService.getSettings(connectedAccount)
+        settingsService.getSettings()
     );
 
     const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatus>(settingsService.getPersistenceStatus());
@@ -53,77 +53,77 @@ export function useSettings() {
     }, []);
 
     useEffect(() => {
-        // Re-read immediately so trading preferences never leak between wallets
-        setSettings(settingsService.getSettings(connectedAccount));
+        settingsService.setAccount(connectedAccount);
+        setSettings(settingsService.getSettings());
 
         // Subscribe to settings changes for the active account
         const unsubscribe = settingsService.subscribe((newSettings) => {
             setSettings(newSettings);
-        }, connectedAccount);
+        });
 
         return unsubscribe;
     }, [connectedAccount]);
 
     const updateSettings = useCallback(
         (updates: Partial<UserSettings>) => {
-            settingsService.updateSettings(updates, connectedAccount);
+            settingsService.updateSettings(updates);
         },
         [connectedAccount]
     );
 
     const updateNestedSetting = useCallback(
         <K extends keyof UserSettings>(category: K, updates: Partial<UserSettings[K]>) => {
-            settingsService.updateNestedSetting(category, updates, connectedAccount);
+            settingsService.updateNestedSetting(category, updates);
         },
         [connectedAccount]
     );
 
     const resetSettings = useCallback(() => {
-        settingsService.resetSettings(connectedAccount);
+        settingsService.resetSettings();
     }, [connectedAccount]);
 
     const resetCategory = useCallback(
         <K extends keyof UserSettings>(category: K) => {
-            settingsService.resetCategory(category, connectedAccount);
+            settingsService.resetCategory(category);
         },
         [connectedAccount]
     );
 
     const exportSettings = useCallback(() => {
-        return settingsService.exportSettings(connectedAccount);
+        return settingsService.exportSettings();
     }, [connectedAccount]);
 
     const importSettings = useCallback(
         (json: string) => {
-            return settingsService.importSettings(json, connectedAccount);
+            return settingsService.importSettings(json);
         },
         [connectedAccount]
     );
 
     // Account-scoped trading preferences (wallet-specific) vs browser-wide presentation settings
     const tradingSettings = useMemo(() => settings.trading, [settings]);
-    const presentationSettings = useMemo(() => settings.presentation, [settings]);
+    const presentationSettings = useMemo(() => settingsService.getBrowserSettings(), [settings]);
 
     const updateTradingSettings = useCallback(
         (updates: Partial<UserSettings["trading"]>) => {
-            settingsService.updateNestedSetting("trading", updates, connectedAccount);
+            settingsService.updateNestedSetting("trading", updates);
         },
         [connectedAccount]
     );
 
     const resetTradingSettings = useCallback(() => {
-        settingsService.resetCategory("trading", connectedAccount);
+        settingsService.resetCategory("trading");
     }, [connectedAccount]);
 
     const updatePresentationSettings = useCallback(
-        (updates: Partial<UserSettings["presentation"]>) => {
-            settingsService.updateNestedSetting("presentation", updates, connectedAccount);
+        (updates: Partial<BrowserSettings>) => {
+            settingsService.updateSettings(updates);
         },
         [connectedAccount]
     );
 
     const resetPresentationSettings = useCallback(() => {
-        settingsService.resetCategory("presentation", connectedAccount);
+        settingsService.updateSettings(DEFAULT_BROWSER_SETTINGS);
     }, [connectedAccount]);
 
     return {
@@ -234,7 +234,7 @@ export function useSetting<K extends keyof UserSettings>(key: K) {
  * Re-renders whenever settings change (e.g. the active venue is switched).
  */
 export function useVenueCapabilities(): VenueCapabilities {
-    const { account } = useWallet();
+    const { address: account } = useAccount();
     const connectedAccount = account ?? null;
 
     const [capabilities, setCapabilities] = useState<VenueCapabilities>(() =>
@@ -246,7 +246,7 @@ export function useVenueCapabilities(): VenueCapabilities {
             setCapabilities(DEFAULT_VENUE_CAPABILITIES);
 
         read();
-        return settingsService.subscribe(() => read(), connectedAccount);
+        return settingsService.subscribe(() => read());
     }, [connectedAccount]);
 
     return capabilities;
@@ -259,7 +259,7 @@ export function useVenueCapabilities(): VenueCapabilities {
  * Re-renders whenever settings change (e.g. the fee policy or active venue changes).
  */
 export function useFeePolicy(): FeePolicy {
-    const { account } = useWallet();
+    const { address: account } = useAccount();
     const connectedAccount = account ?? null;
 
     const [feePolicy, setFeePolicy] = useState<FeePolicy>(() =>
@@ -270,7 +270,7 @@ export function useFeePolicy(): FeePolicy {
         const read = () => setFeePolicy(DEFAULT_FEE_POLICY);
 
         read();
-        return settingsService.subscribe(() => read(), connectedAccount);
+        return settingsService.subscribe(() => read());
     }, [connectedAccount]);
 
     return feePolicy;

@@ -84,8 +84,6 @@ auditLogSchema.index({ resourceType: 1, resourceId: 1 });
 // TTL index – auto-delete logs older than 1 year (365 days)
 auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 31536000 });
 
-const AuditLog = mongoose.model('AuditLog', auditLogSchema);
-
 /**
  * Record a compensating ledger reversal in the audit trail.
  *

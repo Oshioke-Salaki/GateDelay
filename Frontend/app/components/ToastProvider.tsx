@@ -77,7 +77,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ToastContext.Provider
-      value={{ toasts, toast, dismiss, dismissAll, success, error, warning, info }}
+      value={{ toasts, toast, dismiss, dismissAll, success, error, warning, info,
+        storageWarning: (title, message, opts) => {
+          const { onRetry, retryLabel, ...rest } = opts ?? {};
+          return warning(title, message, {
+            duration: 9000,
+            ...rest,
+            ...(onRetry ? { action: { label: retryLabel ?? "Retry", onClick: onRetry } } : {}),
+          });
+        },
+      }}
     >
       {children}
       <ToastContainer />

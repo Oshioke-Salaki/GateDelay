@@ -21,6 +21,18 @@ export interface CreditResult {
   credited: boolean;    // true = new credit applied, false = already existed
 }
 
+export interface ReverseParams {
+  idempotencyKey: string;
+  originalEntryId: string;
+  reason: string;
+  reorgMetadata?: Record<string, unknown>;
+}
+
+export interface ReverseResult {
+  reversed: boolean;
+  entryId?: string;
+}
+
 export interface ConfirmedDepositCreditResult {
   credited: boolean;        // true = new credit applied, false = already existed
   alreadyCredited: boolean; // true = deposit was credited earlier (replay)

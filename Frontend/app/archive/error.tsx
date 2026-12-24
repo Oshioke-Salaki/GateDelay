@@ -1,6 +1,7 @@
 "use client";
 import RouteErrorFallback from "../components/ui/RouteErrorFallback";
-import { reportError } from "../lib/errorReporter";
+import { useEffect, useMemo } from "react";
+import { reportError, redactErrorMessage } from "@/lib/errorReporting";
 export default function ArchiveError({
   error,
   reset,
@@ -8,6 +9,13 @@ export default function ArchiveError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const safeError = reportError(error, { route: "the archive" });
+  useEffect(() => {
+    reportError(error, { route: "the archive" });
+  }, [error]);
+  const safeError = useMemo(() => {
+    const redacted: Error & { digest?: string } = new Error(redactErrorMessage(error.message));
+    redacted.digest = error.digest;
+    return redacted;
+  }, [error]);
   return <RouteErrorFallback error={safeError} reset={reset} routeName="the archive" />;
 }

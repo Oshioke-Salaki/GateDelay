@@ -16,7 +16,6 @@ function assertPayloadSize(data: string) {
 function assertEnvelopeSize(file: string) {
   if (typeof file !== "string" || encoder.encode(file).length > MAX_ENVELOPE_BYTES) throw new Error(sizeFailure("import"));
 }
-=======
 const encode = (bytes: Uint8Array) => btoa(Array.from(bytes, b => String.fromCharCode(b)).join(""));
 function decode(value: string): Uint8Array<ArrayBuffer> {
   if (typeof value !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error(failure);

@@ -407,21 +407,8 @@ export class SettingsService {
           this.persistenceStatus = "persisted";
         }
       } catch (e) {
-      const storage = getStorage();
-      if (!storage) {
-        // Storage is blocked: operate in memory-only mode and report it.
         this.persistenceStatus = "session-only";
-      } else {
-        try {
-          const stored = safeGetItem(STORAGE_KEY);
-          if (stored) {
-            this.settings = mergePersistedSettings(JSON.parse(stored));
-            this.persistenceStatus = "persisted";
-          }
-        } catch (e) {
-          this.persistenceStatus = "session-only";
-          reportError("Failed to load settings from localStorage", e);
-        }
+        reportError("Failed to load settings from localStorage", e);
       }
       this.settings = composeSettings(this.browserSettings, this.accountTrading);
       this.registerStorageListener();
@@ -637,7 +624,8 @@ export class SettingsService {
     try {
       // Unrelated keys and non-localStorage areas (e.g. sessionStorage or
       // synthetic events without a storage area) must not trigger updates.
-      if (event.key !== STORAGE_KEY) return;
+      if (event.key !== STORAGE_KEY && event.key !== BROWSER_SETTINGS_KEY &&
+          (event.key === null || !isAccountStorageKey(event.key))) return;
       const storage = getStorage();
       if (!storage || event.storageArea !== storage) return;
 

@@ -2,7 +2,7 @@
 // Root-level catch-all — fires when the root layout segment itself throws.
 import { useEffect, useMemo } from "react";
 import RouteErrorFallback from "./components/ui/RouteErrorFallback";
-import { reportError, redactErrorMessage } from "./lib/errorReporter";
+import { reportError, redactErrorMessage } from "@/lib/errorReporting";
 
 export default function RootError({
   error,
