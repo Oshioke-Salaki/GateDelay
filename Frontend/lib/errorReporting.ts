@@ -34,6 +34,10 @@ function scrubString(value: string): string {
     .replace(MNEMONIC_PATTERN, REDACTED);
 }
 
+export function redactErrorMessage(message: string): string {
+  return scrubString(message);
+}
+
 function isPlainObject(value: unknown): value is Record<string, any> {
   if (typeof value !== "object" || value === null) return false;
   const proto = Object.getPrototypeOf(value);
@@ -81,7 +85,6 @@ function redactReport(report: ErrorReport): ErrorReport {
     url: typeof report.url === "string" ? scrubString(report.url) : report.url,
   };
 }
-=======
 
 class ErrorReporter {
   private errors: ErrorReport[] = [];

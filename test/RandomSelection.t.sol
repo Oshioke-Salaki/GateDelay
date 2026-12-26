@@ -30,7 +30,7 @@ contract RandomSelectionTest is Test {
         uint256 seed = 123456789;
         rs.fulfillRandomWords(requestId, seed);
 
-        (uint256 popRoundId, uint256 selectionCount, uint256 randomSeed, uint256[] memory idx, address[] memory vals) =
+        (uint256 popRoundId, uint256 selectionCount, uint256 randomSeed, , uint256[] memory idx, address[] memory vals) =
             rs.getSelectionHistoryByRequestId(requestId);
 
         assertEq(popRoundId, 1);

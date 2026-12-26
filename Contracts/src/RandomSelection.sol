@@ -175,8 +175,8 @@ contract RandomSelection is Ownable {
         requestId = nextRequestId++;
 
         uint256 snapshotVersion = _populationVersion[populationRoundId];
+        delete _populationSnapshots[populationRoundId][snapshotVersion];
         address[] storage snapshot = _populationSnapshots[populationRoundId][snapshotVersion];
-        delete snapshot;
         for (uint256 i = 0; i < size; i++) {
             snapshot.push(p.members[i]);
         }

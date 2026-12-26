@@ -70,7 +70,7 @@ function readStoredSession(): SessionData | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as SessionData;
+    return parseSession(raw);
   } catch {
     // Storage blocked or invalid data; fall back to memory-only mode.
     return memorySession;
@@ -131,24 +131,7 @@ export function useWalletSession() {
       setIsRenewalNeeded(false);
       setTimeLeft(null);
     }
-  const saveSession = useCallback((walletAddress: string) => {
-    const expiresAt = Date.now() + SESSION_TIMEOUT;
-    const newSession: SessionData = {
-      walletAddress,
-      expiresAt,
-      createdAt: Date.now(),
-    };
-    writeStoredSession(newSession);
-    setSession(newSession);
   }, []);
-
-  const clearSession = useCallback(() => {
-    removeStoredSession();
-    setSession(null);
-    setIsRenewalNeeded(false);
-    setTimeLeft(null);
-    bumpSessionVersion();
-  }, [bumpSessionVersion]);
 
   const broadcastEvent = useCallback(
     (type: SessionEventType, data: SessionData | null, walletAddress: string) => {
@@ -188,11 +171,7 @@ export function useWalletSession() {
         createdAt: now,
         version: nextVersion,
       };
-      try {
-        localStorage.setItem(SESSION_KEY, JSON.stringify(newSession));
-      } catch {
-        // storage may be unavailable
-      }
+      writeStoredSession(newSession);
       applySession(newSession);
       if (options?.broadcast !== false) {
         broadcastEvent("renew", newSession, walletAddress);
@@ -206,11 +185,7 @@ export function useWalletSession() {
     (options?: { broadcast?: boolean; walletAddress?: string }) => {
       const current = sessionRef.current;
       const walletAddress = options?.walletAddress ?? current?.walletAddress ?? address ?? "";
-      try {
-        localStorage.removeItem(SESSION_KEY);
-      } catch {
-        // storage may be unavailable
-      }
+      removeStoredSession();
       applySession(null);
       if (options?.broadcast !== false) {
         broadcastEvent("logout", current, walletAddress);
@@ -270,15 +245,6 @@ export function useWalletSession() {
         if (event.type === "expire") {
           disconnectRef.current();
         }
-    if (isConnected && address) {
-      const parsed = readStoredSession();
-      if (
-        parsed &&
-        parsed.walletAddress === address &&
-        parsed.expiresAt > Date.now()
-      ) {
-        setSession(parsed);
-        return;
       }
     };
 
@@ -330,7 +296,7 @@ export function useWalletSession() {
   // Initialize / reconcile session with connection state
   useEffect(() => {
     if (isConnected && address) {
-      const existingSession = parseSession(localStorage.getItem(SESSION_KEY));
+      const existingSession = readStoredSession();
       if (
         existingSession &&
         existingSession.walletAddress === address &&
@@ -359,11 +325,7 @@ export function useWalletSession() {
       if (expiredHandledRef.current) return;
       expiredHandledRef.current = true;
       const expired = sessionRef.current;
-      try {
-        localStorage.removeItem(SESSION_KEY);
-      } catch {
-        // storage may be unavailable
-      }
+      removeStoredSession();
       applySession(null);
       broadcastEvent("expire", expired, expired?.walletAddress ?? address ?? "");
       disconnectRef.current();
@@ -385,7 +347,7 @@ export function useWalletSession() {
     };
 
     const revalidate = () => {
-      const stored = parseSession(localStorage.getItem(SESSION_KEY));
+      const stored = readStoredSession();
       const current = sessionRef.current;
 
       if (!stored) {

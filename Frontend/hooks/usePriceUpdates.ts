@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { useWebSocketContext } from "@/app/components/WebSocketProvider";
 import { PriceUpdate } from "./useWebSocket";
-import { useReducedMotion } from "./useReducedMotion";
+import { useReducedMotionSetting as useReducedMotion } from "./useSettings";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 

@@ -8,6 +8,8 @@ import re
 import sys
 
 
+import utils.transport
+import utils.session
 ZERO = "0x" + "0" * 40
 
 

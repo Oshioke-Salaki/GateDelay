@@ -15,10 +15,10 @@ contract LMSRPrecisionTest is Test {
     // Constants
     // ---------------------------------------------------------------------
 
-    int256 internal constant WAD = 1e18;
+    uint256 internal constant WAD = 1e18;
 
     /// @dev Upper bound of the supported `expWad` domain (inclusive).
-    int256 internal constant EXP_MAX = 135e18;
+    uint256 internal constant EXP_MAX = 135e18;
 
     /// @dev Conservative absolute error bound for `expWad` (in wei of the returned WAD value).
     uint256 internal constant EXP_ABS_TOL = 18e12;
@@ -99,7 +99,7 @@ contract LMSRPrecisionTest is Test {
         // Reduce x into [1, 2) by repeated square roots, counting halvings.
         uint256 halvings = 0;
         while (x >= 2 * REF_SCALE) {
-            x = refSqrt(x * REF_SCALE);
+            x = refSqrt(x);
             halvings++;
         }
 
@@ -186,7 +186,7 @@ contract LMSRPrecisionTest is Test {
     function test_expWad_domainSweep() public pure {
         // Sweep x in [0, 135e18] on a geometric-ish grid plus linear samples.
         for (uint256 i = 0; i <= SAMPLES; i++) {
-            int256 x = (EXP_MAX * int256(i)) / int256(SAMPLES);
+            uint256 x = (EXP_MAX * uint256(i)) / uint256(SAMPLES);
             uint256 actual = LMSR.expWad(x);
             uint256 expected = refExp(uint256(x));
 
@@ -218,7 +218,7 @@ contract LMSRPrecisionTest is Test {
             1e15
         ];
         for (uint256 i = 0; i < xs.length; i++) {
-            uint256 actual = LMSR.expWad(int256(xs[i]));
+            uint256 actual = LMSR.expWad(uint256(xs[i]));
             uint256 expected = refExp(xs[i]);
             uint256 relErr = relError(actual, expected);
             assertTrue(
@@ -235,11 +235,11 @@ contract LMSRPrecisionTest is Test {
 
     function test_expWad_largeValues() public pure {
         // Large x values near the top of the supported domain.
-        int256[5] memory xs = [
-            int256(50e18),
-            int256(80e18),
-            int256(100e18),
-            int256(120e18),
+        uint256[5] memory xs = [
+            uint256(50e18),
+            uint256(80e18),
+            uint256(100e18),
+            uint256(120e18),
             EXP_MAX
         ];
         for (uint256 i = 0; i < xs.length; i++) {
@@ -263,9 +263,9 @@ contract LMSRPrecisionTest is Test {
         LMSR.expWad(EXP_MAX + 1);
     }
 
-    function test_expWad_revertsNegative() public {
+    function test_expWad_revertsWrappedNegative() public {
         vm.expectRevert();
-        LMSR.expWad(-1);
+        LMSR.expWad(type(uint256).max);
     }
 
     // ---------------------------------------------------------------------
@@ -403,29 +403,29 @@ contract LMSRPrecisionTest is Test {
 
         // If LMSR exposes a mulDiv helper, exercise it directly.
         // Otherwise, exercise it indirectly through expWad/lnWad round-trips.
-        uint256 result = LMSR.mulDiv(a, b, c);
+        uint256 result = LMSR.mulDivDown(a, b, c);
         assertEq(result, a, "mulDiv large-value identity");
     }
 
     function test_mulDiv_roundingDown() public pure {
         // 7 * 1 / 2 = 3 (round down)
-        assertEq(LMSR.mulDiv(7, 1, 2), 3, "mulDiv rounds down");
+        assertEq(LMSR.mulDivDown(7, 1, 2), 3, "mulDiv rounds down");
     }
 
     function test_mulDiv_roundingUp() public pure {
         // 7 * 1 / 2 rounded up = 4
-        assertEq(LMSR.mulDivRoundingUp(7, 1, 2), 4, "mulDivRoundingUp rounds up");
+        assertEq(LMSR.mulDivUp(7, 1, 2), 4, "mulDivRoundingUp rounds up");
     }
 
     function test_mulDiv_zeroDenominatorReverts() public {
         vm.expectRevert();
-        LMSR.mulDiv(1, 1, 0);
+        LMSR.mulDivDown(1, 1, 0);
     }
 
     function test_mulDiv_overflowReverts() public {
         // a * b / c overflows uint256.
         vm.expectRevert();
-        LMSR.mulDiv(type(uint256).max, type(uint256).max, 1);
+        LMSR.mulDivDown(type(uint256).max, type(uint256).max, 1);
     }
 
     function test_expLn_roundTrip() public pure {
@@ -439,7 +439,7 @@ contract LMSRPrecisionTest is Test {
         ];
         for (uint256 i = 0; i < xs.length; i++) {
             uint256 ln = LMSR.lnWad(xs[i]);
-            uint256 roundTrip = LMSR.expWad(int256(ln));
+            uint256 roundTrip = LMSR.expWad(uint256(ln));
             uint256 relErr = relError(roundTrip, xs[i]);
             assertTrue(
                 relErr <= EXP_REL_TOL + LN_REL_TOL,
@@ -455,12 +455,12 @@ contract LMSRPrecisionTest is Test {
 
     function test_lnExp_roundTrip() public pure {
         // lnWad(expWad(x)) ~= x for x in [0, 135e18].
-        int256[5] memory xs = [
-            int256(0),
-            int256(1e18),
-            int256(10e18),
-            int256(50e18),
-            int256(100e18)
+        uint256[5] memory xs = [
+            uint256(0),
+            uint256(1e18),
+            uint256(10e18),
+            uint256(50e18),
+            uint256(100e18)
         ];
         for (uint256 i = 0; i < xs.length; i++) {
             uint256 exp = LMSR.expWad(xs[i]);

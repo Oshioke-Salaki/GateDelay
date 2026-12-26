@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import ArchiveView from "@/components/archive/ArchiveView";
 import { MarketListSkeleton } from "@/app/components/ui/Skeleton";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { useSession } from "@/hooks/useSession";
+import { useWalletSession } from "@/hooks/useWalletSession";
 import {
   exportTransactionArchive,
   previewTransactionArchive,
@@ -36,7 +36,7 @@ export default function ArchivePage() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const { accountKey } = useSession();
+  const { accountKey } = useWalletSession();
 
   // Controlled export password inputs
   const [exportPassword, setExportPassword] = useState<string>("");
@@ -65,7 +65,7 @@ export default function ArchivePage() {
   }, []);
 
   // Clear passwords whenever the wallet/account changes
-  const previousAccountKey = useRef<string | undefined>(accountKey);
+  const previousAccountKey = useRef<string | null>(accountKey);
   useEffect(() => {
     if (previousAccountKey.current !== accountKey) {
       previousAccountKey.current = accountKey;

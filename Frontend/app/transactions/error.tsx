@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo } from "react";
 import RouteErrorFallback from "../components/ui/RouteErrorFallback";
-import { reportError, redactErrorMessage } from "../lib/errorReporting";
+import { reportError, redactErrorMessage } from "@/lib/errorReporting";
 
 export default function TransactionsError({
   error,
@@ -15,7 +15,7 @@ export default function TransactionsError({
   }, [error]);
 
   const redactedError = useMemo(() => {
-    const safeError = new Error(redactErrorMessage(error?.message ?? ""));
+    const safeError: Error & { digest?: string } = new Error(redactErrorMessage(error?.message ?? ""));
     if (error?.digest) {
       safeError.digest = error.digest;
     }
